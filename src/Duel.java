@@ -45,6 +45,9 @@ import java.util.function.Consumer;
  * Penalty (optional, agreed by both): a player's penalty is added to every puzzle length they attack, so a stronger
  * player can give a weaker one a head start. Lengths are capped at MAX_N.
  *
+ * Between minigames (agreed setting): a timer only, or one or both players press Next and then the timer runs.
+ * The same timer runs before the first puzzle. After the last minigame the match ends straight away.
+ *
  * Match: each number in the difficulty list is played twice, once with each player attacking. Who attacks first is
  * drawn at random when the match starts; after that the players strictly alternate.
  * Most points wins; equal points is a draw. The match ends early once the player behind can no longer catch up.
@@ -56,7 +59,11 @@ public class Duel {
     public static final String PROTOCOL = "PUZZLEDUEL1";
     public static final int TCP_PORT = 47474;
     public static final int DISCOVERY_PORT = 47475;
-    public static final int COUNTDOWN_MS = 5000;
+    /** What happens between minigames (an agreed setting). Then an n-second timer runs (0 to MAX_GAP_SEC). */
+    public static final int GAP_TIMER = 0, GAP_ONE_NEXT = 1, GAP_BOTH_NEXT = 2;
+    public static final String[] GAP_NAMES = {"Timer only", "One player presses Next, then timer",
+            "Both players press Next, then timer"};
+    public static final int MAX_GAP_SEC = 60;
     /**
      * Longest puzzle allowed. Every length has puzzles for both X and O, except 11, which only X has
      * (16 positions); in an 11-move minigame the attacker therefore always plays X.
@@ -88,7 +95,12 @@ public class Duel {
         /** Which player plays X in the current minigame (0 = host, 1 = guest); drawn at random every minigame. */
         public int xPlayer;
         public int[] baseSec = {30, 30};
-        public int[] incSec = {2, 2};
+        public int[] incSec = {0, 0};
+        /** Between minigames: GAP_TIMER, GAP_ONE_NEXT or GAP_BOTH_NEXT, then a gapSec-second timer. */
+        public int gapMode = GAP_ONE_NEXT;
+        public int gapSec = 3;
+        /** Who has pressed Next since the last minigame ended. */
+        public boolean[] next = new boolean[2];
         /** Moves added to every puzzle length a player attacks (agreed by both; 0 = no penalty). */
         public int[] penalty = {0, 0};
         public String list = DEFAULT_LIST;
@@ -135,6 +147,10 @@ public class Duel {
             m.put("i1", "" + incSec[1]);
             m.put("p0", "" + penalty[0]);
             m.put("p1", "" + penalty[1]);
+            m.put("gm", "" + gapMode);
+            m.put("gs", "" + gapSec);
+            m.put("x0", next[0] ? "1" : "0");
+            m.put("x1", next[1] ? "1" : "0");
             m.put("list", list);
             m.put("a0", agreed[0] ? "1" : "0");
             m.put("a1", agreed[1] ? "1" : "0");
@@ -189,6 +205,10 @@ public class Duel {
             s.incSec[1] = num(m, "i1");
             s.penalty[0] = num(m, "p0");
             s.penalty[1] = num(m, "p1");
+            s.gapMode = num(m, "gm");
+            s.gapSec = num(m, "gs");
+            s.next[0] = "1".equals(m.get("x0"));
+            s.next[1] = "1".equals(m.get("x1"));
             s.list = m.getOrDefault("list", "");
             s.agreed[0] = "1".equals(m.get("a0"));
             s.agreed[1] = "1".equals(m.get("a1"));
@@ -353,6 +373,14 @@ public class Duel {
                     }
                     return null;
                 }
+                case "NEXT": {
+                    // "Move on" after a minigame: one press or both presses, depending on the agreed setting
+                    if (!RESULT.equals(s.phase)) return null;
+                    s.next[player] = true;
+                    boolean go = s.gapMode == GAP_ONE_NEXT || (s.next[0] && s.next[1]);
+                    if (go) nextMinigame();
+                    return null;
+                }
                 case "LOBBY":
                     if (!OVER.equals(s.phase)) return "The match is still going.";
                     toLobby(s.names[player] + " wants a rematch: agree to the settings to start.");
@@ -364,7 +392,7 @@ public class Duel {
 
         private String settingsKey() {
             return s.baseSec[0] + "/" + s.baseSec[1] + "/" + s.incSec[0] + "/" + s.incSec[1] + "/"
-                    + s.penalty[0] + "/" + s.penalty[1] + "/" + s.list;
+                    + s.penalty[0] + "/" + s.penalty[1] + "/" + s.gapMode + "/" + s.gapSec + "/" + s.list;
         }
 
         private String set(int player, String key, String value) {
@@ -391,6 +419,18 @@ public class Duel {
                         int v = Integer.parseInt(value.trim());
                         if (v < 0 || v > MAX_PENALTY) return "Penalty must be 0 to " + MAX_PENALTY + ".";
                         s.penalty[key.charAt(3) - '0'] = v;
+                        break;
+                    }
+                    case "gapmode": {
+                        int v = Integer.parseInt(value.trim());
+                        if (v < GAP_TIMER || v > GAP_BOTH_NEXT) return "Unknown choice for between minigames.";
+                        s.gapMode = v;
+                        break;
+                    }
+                    case "gapsec": {
+                        int v = Integer.parseInt(value.trim());   // whole seconds only
+                        if (v < 0 || v > MAX_GAP_SEC) return "The timer between minigames must be 0 to " + MAX_GAP_SEC + " seconds.";
+                        s.gapSec = v;
                         break;
                     }
                     case "list":
@@ -425,6 +465,7 @@ public class Duel {
             s.winner = -1;
             used.clear();
             s.index = -1;
+            s.message = "";
             lastTick = now;
             nextMinigame();
         }
@@ -449,9 +490,24 @@ public class Duel {
             s.clockMs[1] = s.baseSec[1] * 1000L;
             s.running = -1;
             s.lastFrom = s.lastTo = -1;
-            s.countdownMs = COUNTDOWN_MS;
-            s.phase = COUNTDOWN;
-            s.message = "";
+            s.next[0] = s.next[1] = false;
+            // The agreed n-second timer before the puzzle starts (the previous result stays in s.message meanwhile)
+            s.countdownMs = s.gapSec * 1000L;
+            if (s.countdownMs <= 0) {
+                s.countdownMs = 0;
+                s.phase = PLAY;
+                s.running = s.attacker;
+            } else {
+                s.phase = COUNTDOWN;
+            }
+        }
+
+        /** decided(), checked just after the current minigame ended (so it no longer counts as remaining). */
+        private boolean remainingDecided() {
+            s.index++;
+            boolean d = decided();
+            s.index--;
+            return d;
         }
 
         /** True when the player behind can no longer win or draw, counting every minigame they still attack. */
@@ -466,8 +522,9 @@ public class Duel {
             s.running = -1;
             s.index = Math.min(s.index, s.total);
             s.winner = s.scores[0] > s.scores[1] ? 0 : s.scores[1] > s.scores[0] ? 1 : 2;
-            s.message = s.winner == 2 ? "The match is a draw, " + s.scores[0] + "\u2013" + s.scores[1] + "."
-                    : s.names[s.winner] + " wins the match " + s.scores[s.winner] + "\u2013" + s.scores[1 - s.winner] + "!";
+            String last = s.message.isEmpty() ? "" : s.message + " ";
+            s.message = last + (s.winner == 2 ? "The match is a draw, " + s.scores[0] + "\u2013" + s.scores[1] + "."
+                    : s.names[s.winner] + " wins the match " + s.scores[s.winner] + "\u2013" + s.scores[1 - s.winner] + "!");
         }
 
         /** Random position where the given side is to move and wins in exactly n of its own moves. */
@@ -520,10 +577,6 @@ public class Duel {
                             endMinigame(true, s.names[s.defender()] + " ran out of time.");
                         }
                     }
-                    break;
-                case RESULT:
-                    s.countdownMs -= dt;
-                    if (s.countdownMs <= 0) nextMinigame();
                     break;
                 default:
                     break;
@@ -590,9 +643,16 @@ public class Duel {
             s.results.add(r);
             if (attackerWon) s.scores[s.attacker]++;
             s.running = -1;
-            s.phase = RESULT;
-            s.countdownMs = COUNTDOWN_MS;
             s.message = (attackerWon ? s.names[s.attacker] + " scores! " : s.names[s.defender()] + " defended. ") + reason;
+            s.next[0] = s.next[1] = false;
+            if (s.index + 1 >= s.total || remainingDecided()) {
+                s.index++;
+                finish();                                 // last minigame, or the match is decided: straight to the result
+            } else if (s.gapMode == GAP_TIMER) {
+                nextMinigame();                           // timer only: the countdown to the next puzzle starts now
+            } else {
+                s.phase = RESULT;                         // wait for one or both players to press Next
+            }
         }
     }
 

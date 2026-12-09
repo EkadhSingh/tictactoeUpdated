@@ -68,7 +68,9 @@ public class DuelScreen extends JPanel {
     final JLabel addressLabel = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
     final JTextField lobbyNameField = new JTextField(14);
     final JSpinner[] baseSpin = {new JSpinner(new SpinnerNumberModel(30, 1, 3600, 5)), new JSpinner(new SpinnerNumberModel(30, 1, 3600, 5))};
-    final JSpinner[] incSpin = {new JSpinner(new SpinnerNumberModel(2, 0, 600, 1)), new JSpinner(new SpinnerNumberModel(2, 0, 600, 1))};
+    final JSpinner[] incSpin = {new JSpinner(new SpinnerNumberModel(0, 0, 600, 1)), new JSpinner(new SpinnerNumberModel(0, 0, 600, 1))};
+    final JComboBox<String> gapBox = new JComboBox<>(Duel.GAP_NAMES);
+    final JSpinner gapSpin = new JSpinner(new SpinnerNumberModel(3, 0, Duel.MAX_GAP_SEC, 1));
     final JLabel[] timeLabels = {new JLabel(), new JLabel()};
     final JSpinner[] penSpin = {new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_PENALTY, 1)),
             new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_PENALTY, 1))};
@@ -102,6 +104,7 @@ public class DuelScreen extends JPanel {
     private final List<Color> engineColors = new ArrayList<>();
     final JTextArea resultsArea = new JTextArea();
     final JButton rematchButton = GameGUI.button("Back to lobby for a rematch", () -> intent("LOBBY"));
+    final JButton nextButton = GameGUI.button("Next puzzle", () -> intent("NEXT"));
 
     public DuelScreen(GameGUI gui, Boards boards, JComponent header) {
         super(new BorderLayout());
@@ -285,6 +288,22 @@ public class DuelScreen extends JPanel {
         penaltyInfo.setForeground(MUTED);
         add(box, penaltyInfo);
 
+        // What happens between minigames (agreed): timer only, or one / both players press Next, then the timer
+        JPanel gapRow = row();
+        gapRow.add(new JLabel("Between minigames:"));
+        gapRow.add(gapBox);
+        gapRow.add(new JLabel("then"));
+        ((JSpinner.DefaultEditor) gapSpin.getEditor()).getTextField().setColumns(3);
+        gapRow.add(gapSpin);
+        gapRow.add(new JLabel("s timer"));
+        gapBox.addActionListener(e -> {
+            if (!updating && gapBox.getSelectedIndex() >= 0) intent("SET", "gapmode", "" + gapBox.getSelectedIndex());
+        });
+        gapSpin.addChangeListener(e -> {
+            if (!updating) intent("SET", "gapsec", "" + gapSpin.getValue());
+        });
+        add(box, gapRow);
+
         JPanel agreeRow = row();
         agreeButton.setFont(GameGUI.BOLD_FONT);
         agreeRow.add(agreeButton);
@@ -400,6 +419,8 @@ public class DuelScreen extends JPanel {
         side.add(Box.createVerticalStrut(8));
 
         JPanel buttons = row();
+        nextButton.setFont(GameGUI.BOLD_FONT);
+        buttons.add(nextButton);
         buttons.add(rematchButton);
         buttons.add(GameGUI.button("Leave", this::leave));
         add(side, buttons);
@@ -816,6 +837,8 @@ public class DuelScreen extends JPanel {
             penLabels[p].setText("Penalty for " + (p == 0 ? n0 : n1) + (p == me ? " (you):" : ":"));
             penSpin[p].setValue(st.penalty[p]);
         }
+        gapBox.setSelectedIndex(st.gapMode);
+        gapSpin.setValue(st.gapSec);
         showPenaltyInfo(n0, n1);
         if (!listField.isFocusOwner() || listField.getText().trim().isEmpty()) listField.setText(st.list);
         showListInfo();
@@ -853,6 +876,9 @@ public class DuelScreen extends JPanel {
             movesLeftLabel.setForeground(ACCENT);
         }
         rematchButton.setVisible(over);
+        // Next puzzle: only while waiting between minigames, and only until this player has pressed it
+        nextButton.setVisible(Duel.RESULT.equals(st.phase));
+        nextButton.setEnabled(Duel.RESULT.equals(st.phase) && !st.next[me]);
 
         // Board: only reset it when the position changes, so a half-made move isn't lost on a clock update
         if (st.board != shownBoard) {
@@ -930,8 +956,9 @@ public class DuelScreen extends JPanel {
         Color c = Color.DARK_GRAY;
         switch (st.phase) {
             case Duel.COUNTDOWN:
-                status = (st.attacker == me ? "You attack" : st.names[st.attacker] + " attacks") + " with "
-                        + sym(st.attacker) + ". Starting in " + Math.max(1, secs) + "\u2026";
+                status = (st.message.isEmpty() ? "" : st.message + "  ")
+                        + "Next: " + (st.attacker == me ? "you attack" : st.names[st.attacker] + " attacks") + " with "
+                        + sym(st.attacker) + ", win in " + st.n + ". Starting in " + Math.max(1, secs) + "\u2026";
                 c = ACCENT;
                 break;
             case Duel.PLAY:
@@ -939,13 +966,24 @@ public class DuelScreen extends JPanel {
                 status = myTurn ? "Your move." : st.names[1 - me] + " is thinking\u2026";
                 c = myTurn ? GOOD : Color.DARK_GRAY;
                 break;
-            case Duel.RESULT:
-                boolean last = st.index + 1 >= st.total;
-                status = st.message + (last ? "" : "  Next puzzle in " + Math.max(1, secs) + "\u2026");
+            case Duel.RESULT: {
+                String other = st.names[1 - me];
+                String wait;
+                if (st.gapMode == Duel.GAP_ONE_NEXT) {
+                    wait = "Either player can press Next puzzle to continue.";
+                } else if (st.next[me]) {
+                    wait = "Waiting for " + other + " to press Next puzzle.";
+                } else {
+                    wait = st.next[1 - me] ? other + " is ready: press Next puzzle to continue."
+                            : "Both players press Next puzzle to continue.";
+                }
+                String timer = st.gapSec > 0 ? " Then a " + st.gapSec + "-second timer runs." : "";
+                status = st.message + "  " + wait + timer;
                 c = st.results.isEmpty() ? ACCENT : (st.results.get(st.results.size() - 1).attacker == me
                         ? (st.results.get(st.results.size() - 1).attackerWon ? GOOD : BAD)
                         : (st.results.get(st.results.size() - 1).attackerWon ? BAD : GOOD));
                 break;
+            }
             default:
                 status = st.message;
                 c = st.winner == me ? GOOD : st.winner == 2 ? ACCENT : BAD;
