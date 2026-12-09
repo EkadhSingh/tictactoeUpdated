@@ -118,7 +118,7 @@ public class DuelScreen extends JPanel {
     final JLabel betweenNext = new JLabel();
     final JLabel betweenCountdown = new JLabel(" ");
     final JLabel betweenWait = new JLabel(" ");
-    final JButton analyzeButton = GameGUI.button("Analyze the puzzle you lost", this::analyzeLast);
+    final JButton analyzeButton = GameGUI.button("Review this puzzle", this::analyzeLast);
     final JComboBox<String> analyzePick = new JComboBox<>();
     final JButton analyzePickButton = GameGUI.button("Analyze", this::analyzePicked);
     private final JPanel analyzeOverRow = row();
@@ -493,7 +493,7 @@ public class DuelScreen extends JPanel {
         betweenWait.setForeground(Color.DARK_GRAY);
         nextButton.setFont(new Font("SansSerif", Font.BOLD, 18));
         rematchButton.setFont(GameGUI.BOLD_FONT);
-        analyzeOverRow.add(new JLabel("Look at a puzzle you lost:"));
+        analyzeOverRow.add(new JLabel("Review a puzzle:"));
         analyzeOverRow.add(analyzePick);
         analyzeOverRow.add(analyzePickButton);
         for (JComponent c : new JComponent[]{betweenKicker, betweenTitle, betweenReason, betweenScore, betweenNext,
@@ -1094,14 +1094,14 @@ public class DuelScreen extends JPanel {
             else wait = st.next[1 - me] ? other + " is ready." : "Both players press Next puzzle.";
             betweenWait.setText(wait + (st.gapSec > 0 ? " Then a " + st.gapSec + "-second countdown." : ""));
         }
-        // Reviewing a lost puzzle: the last one between puzzles, any of them at the end
-        analyzeButton.setVisible(!over && last != null && last.loser() == me);
+        // Either player can review: the last puzzle between puzzles, any of them at the end
+        analyzeButton.setVisible(!over && last != null && last.start >= 0);
         analyzeIndexes.clear();
         analyzePick.removeAllItems();
         if (over) {
             for (int i = 0; i < st.results.size(); i++) {
                 Duel.Result r = st.results.get(i);
-                if (r.loser() != me || r.start < 0) continue;
+                if (r.start < 0) continue;
                 analyzeIndexes.add(i);
                 analyzePick.addItem("Puzzle " + (i + 1) + ": " + st.names[r.attacker] + " attacked, win in " + r.n);
             }
@@ -1116,7 +1116,7 @@ public class DuelScreen extends JPanel {
     private void analyzeLast() {
         if (st == null || st.results.isEmpty()) return;
         int i = st.results.size() - 1;
-        if (st.results.get(i).loser() == me) analysis.open(i, st.results.get(i));
+        if (st.results.get(i).start >= 0) analysis.open(i, st.results.get(i));
     }
 
     private void analyzePicked() {
