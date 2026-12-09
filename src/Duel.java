@@ -42,6 +42,9 @@ import java.util.function.Consumer;
  * Who plays X and who plays O is drawn at random at the start of every minigame (except that in an 11-move
  * minigame the attacker always plays X, because only X has 11-move puzzles).
  *
+ * Penalty (optional, agreed by both): a player's penalty is added to every puzzle length they attack, so a stronger
+ * player can give a weaker one a head start. Lengths are capped at MAX_N.
+ *
  * Match: each number in the difficulty list is played twice, once with each player attacking. Who attacks first is
  * drawn at random when the match starts; after that the players strictly alternate.
  * Most points wins; equal points is a draw. The match ends early once the player behind can no longer catch up.
@@ -60,6 +63,8 @@ public class Duel {
      */
     public static final int MAX_N = 11;
     public static final String DEFAULT_LIST = "1, 1, 2, 2, 3, 3, 3";
+    /** Largest penalty a player can be given (moves added to each puzzle they attack). */
+    public static final int MAX_PENALTY = 10;
 
     public static final String LOBBY = "LOBBY", COUNTDOWN = "COUNTDOWN", PLAY = "PLAY", RESULT = "RESULT", OVER = "OVER";
 
@@ -84,12 +89,16 @@ public class Duel {
         public int xPlayer;
         public int[] baseSec = {30, 30};
         public int[] incSec = {2, 2};
+        /** Moves added to every puzzle length a player attacks (agreed by both; 0 = no penalty). */
+        public int[] penalty = {0, 0};
         public String list = DEFAULT_LIST;
         public boolean[] agreed = new boolean[2];
         public int[] scores = new int[2];
         /** Current minigame (0-based) and how many minigames the match has. */
         public int index = -1, total;
         public int attacker = -1, n, board = -1, movesLeft;
+        /** The list's length for the current minigame, before the attacker's penalty was added. */
+        public int baseN;
         public long[] clockMs = new long[2];
         /** Whose clock is running, or -1. */
         public int running = -1;
@@ -124,6 +133,8 @@ public class Duel {
             m.put("b1", "" + baseSec[1]);
             m.put("i0", "" + incSec[0]);
             m.put("i1", "" + incSec[1]);
+            m.put("p0", "" + penalty[0]);
+            m.put("p1", "" + penalty[1]);
             m.put("list", list);
             m.put("a0", agreed[0] ? "1" : "0");
             m.put("a1", agreed[1] ? "1" : "0");
@@ -133,6 +144,7 @@ public class Duel {
             m.put("tot", "" + total);
             m.put("att", "" + attacker);
             m.put("n", "" + n);
+            m.put("bn", "" + baseN);
             m.put("board", "" + board);
             m.put("left", "" + movesLeft);
             m.put("c0", "" + clockMs[0]);
@@ -175,6 +187,8 @@ public class Duel {
             s.baseSec[1] = num(m, "b1");
             s.incSec[0] = num(m, "i0");
             s.incSec[1] = num(m, "i1");
+            s.penalty[0] = num(m, "p0");
+            s.penalty[1] = num(m, "p1");
             s.list = m.getOrDefault("list", "");
             s.agreed[0] = "1".equals(m.get("a0"));
             s.agreed[1] = "1".equals(m.get("a1"));
@@ -184,6 +198,7 @@ public class Duel {
             s.total = num(m, "tot");
             s.attacker = num(m, "att");
             s.n = num(m, "n");
+            s.baseN = num(m, "bn");
             s.board = num(m, "board");
             s.movesLeft = num(m, "left");
             s.clockMs[0] = Long.parseLong(m.getOrDefault("c0", "0"));
@@ -230,6 +245,11 @@ public class Duel {
         } catch (UnsupportedEncodingException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    /** Puzzle length for an attacker with this penalty: the listed length plus the penalty, at most MAX_N. */
+    public static int attackLength(int listed, int penalty) {
+        return Math.min(MAX_N, listed + penalty);
     }
 
     /** Names travel inside tab-separated messages, so keep them short and free of control characters. */
@@ -343,7 +363,8 @@ public class Duel {
         }
 
         private String settingsKey() {
-            return s.baseSec[0] + "/" + s.baseSec[1] + "/" + s.incSec[0] + "/" + s.incSec[1] + "/" + s.list;
+            return s.baseSec[0] + "/" + s.baseSec[1] + "/" + s.incSec[0] + "/" + s.incSec[1] + "/"
+                    + s.penalty[0] + "/" + s.penalty[1] + "/" + s.list;
         }
 
         private String set(int player, String key, String value) {
@@ -363,6 +384,13 @@ public class Duel {
                         int v = Integer.parseInt(value.trim());
                         if (v < 0 || v > 600) return "Increment must be 0 to 600 seconds.";
                         s.incSec[key.charAt(3) - '0'] = v;
+                        break;
+                    }
+                    case "pen0":
+                    case "pen1": {
+                        int v = Integer.parseInt(value.trim());
+                        if (v < 0 || v > MAX_PENALTY) return "Penalty must be 0 to " + MAX_PENALTY + ".";
+                        s.penalty[key.charAt(3) - '0'] = v;
                         break;
                     }
                     case "list":
@@ -409,7 +437,8 @@ public class Duel {
             }
             int[] p = plan.get(s.index);
             s.attacker = p[0];
-            s.n = p[1];
+            s.baseN = p[1];
+            s.n = attackLength(p[1], s.penalty[s.attacker]);   // the attacker's penalty makes their puzzle longer
             s.xPlayer = rnd.nextInt(2);                   // X and O are drawn at random for every minigame
             if (puzzles(s.n, s.symbolOf(s.attacker)).length == 0) {
                 s.xPlayer = s.attacker;                   // only X has 11-move puzzles: the attacker gets X

@@ -26,4 +26,5 @@ bin/
 .vscode/
 
 ### Mac OS ###
-.DS_Storebackup-before-gui-fix/
+.DS_Store
+backup-before-gui-fix/

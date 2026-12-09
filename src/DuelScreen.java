@@ -70,6 +70,10 @@ public class DuelScreen extends JPanel {
     final JSpinner[] baseSpin = {new JSpinner(new SpinnerNumberModel(30, 1, 3600, 5)), new JSpinner(new SpinnerNumberModel(30, 1, 3600, 5))};
     final JSpinner[] incSpin = {new JSpinner(new SpinnerNumberModel(2, 0, 600, 1)), new JSpinner(new SpinnerNumberModel(2, 0, 600, 1))};
     final JLabel[] timeLabels = {new JLabel(), new JLabel()};
+    final JSpinner[] penSpin = {new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_PENALTY, 1)),
+            new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_PENALTY, 1))};
+    final JLabel[] penLabels = {new JLabel(), new JLabel()};
+    final JLabel penaltyInfo = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
     final JTextField listField = new JTextField(20);
     final JLabel listInfo = new JLabel(" ");
     final JButton agreeButton = GameGUI.button("Agree and start", this::toggleAgree);
@@ -188,7 +192,7 @@ public class DuelScreen extends JPanel {
         JPanel box = new JPanel();
         box.setOpaque(false);
         box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        box.setPreferredSize(new Dimension(600, 600));
+        box.setPreferredSize(new Dimension(600, 650));
 
         add(box, playersLabel);
         addressLabel.setForeground(MUTED);
@@ -236,6 +240,22 @@ public class DuelScreen extends JPanel {
             add(box, tRow);
         }
 
+        // Optional handicap: extra moves on every puzzle a player attacks (both players must agree)
+        for (int p = 0; p < 2; p++) {
+            final int player = p;
+            JPanel pRow = row();
+            penLabels[p].setPreferredSize(new Dimension(170, 22));
+            pRow.add(penLabels[p]);
+            pRow.add(new JLabel("+"));
+            ((JSpinner.DefaultEditor) penSpin[p].getEditor()).getTextField().setColumns(3);
+            pRow.add(penSpin[p]);
+            pRow.add(new JLabel("moves on every puzzle they attack"));
+            penSpin[p].addChangeListener(e -> {
+                if (!updating) intent("SET", "pen" + player, "" + penSpin[player].getValue());
+            });
+            add(box, pRow);
+        }
+
         JPanel listRow = row();
         listRow.add(new JLabel("Puzzle lengths (moves to win), separated by commas:"));
         listField.addActionListener(e -> sendList());
@@ -262,6 +282,8 @@ public class DuelScreen extends JPanel {
         add(box, listRow);
         listInfo.setFont(GameGUI.SMALL_FONT);
         add(box, listInfo);
+        penaltyInfo.setForeground(MUTED);
+        add(box, penaltyInfo);
 
         JPanel agreeRow = row();
         agreeButton.setFont(GameGUI.BOLD_FONT);
@@ -724,6 +746,31 @@ public class DuelScreen extends JPanel {
         }
     }
 
+    /** With a penalty, spells out the lengths each player will actually attack. */
+    private void showPenaltyInfo(String n0, String n1) {
+        if (st.penalty[0] == 0 && st.penalty[1] == 0) {
+            penaltyInfo.setText(" ");
+            return;
+        }
+        int[] list;
+        try {
+            list = Duel.parseList(st.list);
+        } catch (IllegalArgumentException e) {
+            penaltyInfo.setText(" ");
+            return;
+        }
+        StringBuilder sb = new StringBuilder("With the penalties (lengths are capped at " + Duel.MAX_N + "): ");
+        for (int p = 0; p < 2; p++) {
+            sb.append(p == 0 ? n0 : n1).append(" attacks ");
+            for (int i = 0; i < list.length; i++) {
+                if (i > 0) sb.append(", ");
+                sb.append(Duel.attackLength(list[i], st.penalty[p]));
+            }
+            sb.append(p == 0 ? ". " : ".");
+        }
+        penaltyInfo.setText("<html><div style='width:470px'>" + sb + "</div></html>");
+    }
+
     private void flash(String message) {
         if (st != null && Duel.LOBBY.equals(st.phase)) {
             lobbyMessage.setForeground(BAD);
@@ -766,7 +813,10 @@ public class DuelScreen extends JPanel {
             timeLabels[p].setText("Time for " + (p == 0 ? n0 : n1) + (p == me ? " (you):" : ":"));
             baseSpin[p].setValue(st.baseSec[p]);
             incSpin[p].setValue(st.incSec[p]);
+            penLabels[p].setText("Penalty for " + (p == 0 ? n0 : n1) + (p == me ? " (you):" : ":"));
+            penSpin[p].setValue(st.penalty[p]);
         }
+        showPenaltyInfo(n0, n1);
         if (!listField.isFocusOwner() || listField.getText().trim().isEmpty()) listField.setText(st.list);
         showListInfo();
         agreeButton.setEnabled(guest);
@@ -792,7 +842,10 @@ public class DuelScreen extends JPanel {
             movesLeftLabel.setText(st.winner == 2 ? "Draw" : st.names[st.winner] + " wins!");
             movesLeftLabel.setForeground(st.winner == me ? GOOD : st.winner == 2 ? ACCENT : BAD);
         } else {
-            minigameLabel.setText("Minigame " + (st.index + 1) + " of " + st.total + "  \u00b7  win in " + st.n);
+            int pen = st.attacker >= 0 ? st.penalty[st.attacker] : 0;
+            String penText = pen == 0 ? "" : "  (" + st.baseN + " + " + pen + " penalty"
+                    + (st.baseN + pen > Duel.MAX_N ? ", capped at " + Duel.MAX_N : "") + ")";
+            minigameLabel.setText("Minigame " + (st.index + 1) + " of " + st.total + "  \u00b7  win in " + st.n + penText);
             String r = a == me ? "You attack with " + sym(me) + ": win within " + st.n + (st.n == 1 ? " move." : " moves.")
                     : "You defend with " + sym(me) + ": " + st.names[a] + " has to win within " + st.n + (st.n == 1 ? " move." : " moves.");
             GameGUI.setWrapped(roleLabel, r, Color.DARK_GRAY);
