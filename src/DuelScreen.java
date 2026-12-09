@@ -106,6 +106,29 @@ public class DuelScreen extends JPanel {
     final JButton rematchButton = GameGUI.button("Back to lobby for a rematch", () -> intent("LOBBY"));
     final JButton nextButton = GameGUI.button("Next puzzle", () -> intent("NEXT"));
 
+    // ---- centre of the play screen: the board (with role badges) or, between puzzles, a result card ----
+    private final CardLayout centerCards = new CardLayout();
+    private final JPanel centerPanel = new JPanel(centerCards);
+    final JLabel myBadge = new JLabel();
+    final JLabel oppBadge = new JLabel();
+    final JLabel betweenKicker = new JLabel(" ");
+    final JLabel betweenTitle = new JLabel(" ");
+    final JLabel betweenReason = new JLabel(" ");
+    final JLabel betweenScore = new JLabel(" ");
+    final JLabel betweenNext = new JLabel();
+    final JLabel betweenCountdown = new JLabel(" ");
+    final JLabel betweenWait = new JLabel(" ");
+    final JButton analyzeButton = GameGUI.button("Analyze the puzzle you lost", this::analyzeLast);
+    final JComboBox<String> analyzePick = new JComboBox<>();
+    final JButton analyzePickButton = GameGUI.button("Analyze", this::analyzePicked);
+    private final JPanel analyzeOverRow = row();
+    private final List<Integer> analyzeIndexes = new ArrayList<>();
+    AnalysisSidebar analysis;
+    private String shownCenter = "";
+
+    static final Color ATTACK_BG = new Color(255, 231, 210), ATTACK_FG = new Color(186, 84, 18);
+    static final Color DEFEND_BG = new Color(220, 233, 251), DEFEND_FG = new Color(36, 88, 170);
+
     public DuelScreen(GameGUI gui, Boards boards, JComponent header) {
         super(new BorderLayout());
         this.gui = gui;
@@ -340,7 +363,28 @@ public class DuelScreen extends JPanel {
                 intent("MOVE", "" + from, "" + to);
             }
         });
-        panel.add(boardPanel, BorderLayout.CENTER);
+        // Board card: who is X/O and who attacks/defends, right above the board
+        JPanel boardCard = new JPanel(new BorderLayout());
+        boardCard.setOpaque(false);
+        JPanel badges = new JPanel(new GridLayout(1, 2, 10, 0));
+        badges.setOpaque(false);
+        badges.setBorder(new EmptyBorder(10, 10, 0, 10));
+        for (JLabel b : new JLabel[]{myBadge, oppBadge}) {
+            b.setOpaque(true);
+            b.setBorder(new EmptyBorder(8, 12, 8, 12));
+            b.setIconTextGap(12);
+            badges.add(b);
+        }
+        boardCard.add(badges, BorderLayout.NORTH);
+        boardCard.add(boardPanel, BorderLayout.CENTER);
+        centerPanel.setOpaque(false);
+        centerPanel.add(boardCard, "board");
+        centerPanel.add(buildBetween(), "between");
+        panel.add(centerPanel, BorderLayout.CENTER);
+
+        analysis = new AnalysisSidebar();
+        analysis.setVisible(false);
+        panel.add(analysis, BorderLayout.WEST);
 
         JPanel side = new JPanel();
         side.setOpaque(false);
@@ -419,13 +463,47 @@ public class DuelScreen extends JPanel {
         side.add(Box.createVerticalStrut(8));
 
         JPanel buttons = row();
-        nextButton.setFont(GameGUI.BOLD_FONT);
-        buttons.add(nextButton);
-        buttons.add(rematchButton);
         buttons.add(GameGUI.button("Leave", this::leave));
         add(side, buttons);
         panel.add(side, BorderLayout.EAST);
         return panel;
+    }
+
+    /** Shown instead of the board between puzzles (and at the end): the result, big, and what comes next. */
+    private JPanel buildBetween() {
+        JPanel outer = new JPanel(new GridBagLayout());
+        outer.setBackground(new Color(250, 248, 243));
+        JPanel box = new JPanel();
+        box.setOpaque(false);
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+        betweenKicker.setFont(new Font("SansSerif", Font.BOLD, 15));
+        betweenKicker.setForeground(MUTED);
+        betweenTitle.setFont(new Font("SansSerif", Font.BOLD, 34));
+        betweenReason.setFont(new Font("SansSerif", Font.PLAIN, 16));
+        betweenReason.setForeground(Color.DARK_GRAY);
+        betweenScore.setFont(new Font("SansSerif", Font.BOLD, 22));
+        betweenScore.setForeground(ACCENT);
+        betweenNext.setFont(GameGUI.BODY_FONT);
+        betweenNext.setOpaque(true);
+        betweenNext.setBorder(new EmptyBorder(10, 14, 10, 14));
+        betweenNext.setIconTextGap(14);
+        betweenCountdown.setFont(new Font("SansSerif", Font.BOLD, 40));
+        betweenCountdown.setForeground(ACCENT);
+        betweenWait.setFont(GameGUI.BODY_FONT);
+        betweenWait.setForeground(Color.DARK_GRAY);
+        nextButton.setFont(new Font("SansSerif", Font.BOLD, 18));
+        rematchButton.setFont(GameGUI.BOLD_FONT);
+        analyzeOverRow.add(new JLabel("Look at a puzzle you lost:"));
+        analyzeOverRow.add(analyzePick);
+        analyzeOverRow.add(analyzePickButton);
+        for (JComponent c : new JComponent[]{betweenKicker, betweenTitle, betweenReason, betweenScore, betweenNext,
+                betweenCountdown, betweenWait, nextButton, rematchButton, analyzeButton, analyzeOverRow}) {
+            c.setAlignmentX(CENTER_ALIGNMENT);
+            box.add(c);
+            box.add(Box.createVerticalStrut(c == betweenTitle || c == betweenScore ? 14 : 8));
+        }
+        outer.add(box);
+        return outer;
     }
 
     private static JPanel row() {
@@ -678,6 +756,8 @@ public class DuelScreen extends JPanel {
         st = null;
         shownBoard = -2;
         shownEngineKey = "";
+        shownCenter = "";
+        if (analysis != null) analysis.close();
         startStatus.setText(message);
         cards.show(cardPanel, "start");
         refreshFound();
@@ -880,6 +960,23 @@ public class DuelScreen extends JPanel {
         nextButton.setVisible(Duel.RESULT.equals(st.phase));
         nextButton.setEnabled(Duel.RESULT.equals(st.phase) && !st.next[me]);
 
+        // Between puzzles nobody sees the board: the centre shows the result card instead
+        boolean playing = Duel.PLAY.equals(st.phase);
+        String center = playing ? "board" : "between";
+        if (!center.equals(shownCenter)) {
+            shownCenter = center;
+            centerCards.show(centerPanel, center);
+            boardPanel.clearSelection();
+            if (playing) analysis.close();      // the review sidebar closes when the next puzzle starts
+        }
+        if (playing) {
+            setBadge(myBadge, me, true);
+            setBadge(oppBadge, 1 - me, false);
+        } else {
+            showBetween();
+            movesLeftLabel.setText(" ");
+        }
+
         // Board: only reset it when the position changes, so a half-made move isn't lost on a clock update
         if (st.board != shownBoard) {
             boardPanel.setBoard(st.board);
@@ -889,7 +986,7 @@ public class DuelScreen extends JPanel {
         boardPanel.winLine = st.board >= 0 ? gui.winningSquares(st.board) : Collections.emptySet();
 
         // Engine: only the defender sees it
-        boolean showEngine = !over && d == me && st.board >= 0 && !Duel.COUNTDOWN.equals(st.phase);
+        boolean showEngine = playing && d == me && st.board >= 0;
         enginePanel.setVisible(showEngine);
         String engineKey = showEngine + "/" + st.board + "/" + st.phase + "/" + st.movesLeft;
         if (engineKey.equals(shownEngineKey)) {
@@ -924,6 +1021,109 @@ public class DuelScreen extends JPanel {
 
     private String shownEngineKey = "";
 
+    /** A big X or O, drawn like the board pieces. */
+    static Icon symbolIcon(int symbol, int size) {
+        java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(size, size, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        g.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+        g.setStroke(new BasicStroke(size * 0.14f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        g.setColor(symbol == 0 ? GameGUI.X_COLOR : GameGUI.O_COLOR);
+        double m = size * 0.2;
+        if (symbol == 0) {
+            g.draw(new java.awt.geom.Line2D.Double(m, m, size - m, size - m));
+            g.draw(new java.awt.geom.Line2D.Double(m, size - m, size - m, m));
+        } else {
+            g.draw(new java.awt.geom.Ellipse2D.Double(m, m, size - 2 * m, size - 2 * m));
+        }
+        g.dispose();
+        return new ImageIcon(img);
+    }
+
+    /** "You \u00b7 X / ATTACKING: win within 3 moves", coloured by role. */
+    private void setBadge(JLabel badge, int player, boolean big) {
+        int symbol = st.symbolOf(player);
+        boolean attacking = player == st.attacker;
+        String who = player == me ? "You" : st.names[player];
+        String detail = attacking ? "must win within " + st.n + (st.n == 1 ? " move" : " moves")
+                : "must stop " + (st.attacker == me ? "you" : st.names[st.attacker]);
+        badge.setIcon(symbolIcon(symbol, big ? 44 : 32));
+        badge.setBackground(attacking ? ATTACK_BG : DEFEND_BG);
+        String fg = attacking ? "#ba5412" : "#2458aa";
+        badge.setText("<html><span style='font-size:" + (big ? 17 : 13) + "pt'><b>" + who + " play" + (player == me ? "" : "s") + " "
+                + (symbol == 0 ? "X" : "O") + "</b></span><br><span style='font-size:" + (big ? 13 : 11) + "pt;color:" + fg + "'><b>"
+                + (attacking ? "ATTACKING" : "DEFENDING") + "</b> &middot; " + detail + "</span></html>");
+    }
+
+    /** Fills the card shown between puzzles and at the end of the match. */
+    private void showBetween() {
+        Duel.Result last = st.results.isEmpty() ? null : st.results.get(st.results.size() - 1);
+        boolean over = Duel.OVER.equals(st.phase);
+        boolean countdown = Duel.COUNTDOWN.equals(st.phase);
+        betweenScore.setText(st.names[0] + "  " + st.scores[0] + " \u2013 " + st.scores[1] + "  " + st.names[1]);
+        if (over) {
+            betweenKicker.setText("MATCH OVER");
+            betweenTitle.setText(st.winner == 2 ? "It's a draw" : st.winner == me ? "You win the match!" : st.names[st.winner] + " wins the match");
+            betweenTitle.setForeground(st.winner == me ? GOOD : st.winner == 2 ? ACCENT : BAD);
+            setWrappedCenter(betweenReason, st.message);
+        } else if (last == null) {
+            betweenKicker.setText("GET READY");
+            betweenTitle.setText("First puzzle");
+            betweenTitle.setForeground(ACCENT);
+            setWrappedCenter(betweenReason, " ");
+        } else {
+            betweenKicker.setText("PUZZLE " + st.results.size() + " OVER");
+            boolean iLost = last.loser() == me;
+            String title;
+            if (last.attacker == me) title = last.attackerWon ? "You solved it! +1" : "You didn't solve it";
+            else title = last.attackerWon ? st.names[last.attacker] + " solved it" : "You held them off!";
+            betweenTitle.setText(title);
+            betweenTitle.setForeground(iLost ? BAD : GOOD);
+            setWrappedCenter(betweenReason, last.reason);
+        }
+        // What comes next: during the countdown, this player's piece and role for the coming puzzle
+        betweenNext.setVisible(countdown);
+        if (countdown) setBadge(betweenNext, me, true);
+        betweenCountdown.setVisible(countdown);
+        boolean waiting = Duel.RESULT.equals(st.phase);
+        betweenWait.setVisible(waiting);
+        if (waiting) {
+            String other = st.names[1 - me];
+            String wait;
+            if (st.gapMode == Duel.GAP_ONE_NEXT) wait = "Either player can press Next puzzle.";
+            else if (st.next[me]) wait = "Waiting for " + other + " to press Next puzzle\u2026";
+            else wait = st.next[1 - me] ? other + " is ready." : "Both players press Next puzzle.";
+            betweenWait.setText(wait + (st.gapSec > 0 ? " Then a " + st.gapSec + "-second countdown." : ""));
+        }
+        // Reviewing a lost puzzle: the last one between puzzles, any of them at the end
+        analyzeButton.setVisible(!over && last != null && last.loser() == me);
+        analyzeIndexes.clear();
+        analyzePick.removeAllItems();
+        if (over) {
+            for (int i = 0; i < st.results.size(); i++) {
+                Duel.Result r = st.results.get(i);
+                if (r.loser() != me || r.start < 0) continue;
+                analyzeIndexes.add(i);
+                analyzePick.addItem("Puzzle " + (i + 1) + ": " + st.names[r.attacker] + " attacked, win in " + r.n);
+            }
+        }
+        analyzeOverRow.setVisible(over && !analyzeIndexes.isEmpty());
+    }
+
+    private static void setWrappedCenter(JLabel label, String text) {
+        label.setText("<html><div style='width:340px;text-align:center'>" + text.replace("&", "&amp;").replace("<", "&lt;") + "</div></html>");
+    }
+
+    private void analyzeLast() {
+        if (st == null || st.results.isEmpty()) return;
+        int i = st.results.size() - 1;
+        if (st.results.get(i).loser() == me) analysis.open(i, st.results.get(i));
+    }
+
+    private void analyzePicked() {
+        int k = analyzePick.getSelectedIndex();
+        if (k >= 0 && k < analyzeIndexes.size()) analysis.open(analyzeIndexes.get(k), st.results.get(analyzeIndexes.get(k)));
+    }
+
     private void updateResults() {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < st.results.size(); i++) {
@@ -952,6 +1152,8 @@ public class DuelScreen extends JPanel {
         }
         long cd = Math.max(0, st.countdownMs - since);
         int secs = (int) Math.ceil(cd / 1000.0);
+        String cdText = Duel.COUNTDOWN.equals(st.phase) ? "Starts in " + Math.max(1, secs) : " ";
+        if (!cdText.equals(betweenCountdown.getText())) betweenCountdown.setText(cdText);
         String status;
         Color c = Color.DARK_GRAY;
         switch (st.phase) {
@@ -995,4 +1197,219 @@ public class DuelScreen extends JPanel {
     }
 
     private String statusLabelText = "";
+
+    // =====================================================================
+    // Review sidebar: look back at a lost puzzle
+    // =====================================================================
+
+    /**
+     * An analysis board for a finished puzzle. It opens at the final position and remembers every move from the
+     * puzzle's start, so the back arrows step all the way back. Trying other moves is allowed; "Back to the
+     * puzzle's moves" restores the real game. Scores come from the solved game, as in the Analyzer.
+     */
+    class AnalysisSidebar extends JPanel {
+        final GameGUI.BoardPanel board = gui.new BoardPanel();
+        final JLabel title = new JLabel(" ");
+        final JLabel evalLabel = new JLabel(" ");
+        final DefaultListModel<String> lineModel = new DefaultListModel<>();
+        final JList<String> lineList = new JList<>(lineModel);
+        final DefaultTableModel movesModel = new DefaultTableModel(new Object[]{"Move", "Result"}, 0) {
+            @Override
+            public boolean isCellEditable(int r, int c) {
+                return false;
+            }
+        };
+        final JTable movesTable = new JTable(movesModel);
+        private final List<Color> moveColors = new ArrayList<>();
+        private final List<Integer> moveNext = new ArrayList<>();
+        final JButton backToGame = GameGUI.button("Back to the puzzle's moves", this::backToGame);
+        private List<Integer> game = new ArrayList<>();   // boards from the puzzle's start to its end
+        private List<Integer> line = new ArrayList<>();   // what is being looked at (the game, or a tried line)
+        int index;
+        private boolean listUpdating;
+
+        AnalysisSidebar() {
+            super(new BorderLayout(0, 6));
+            setBackground(new Color(243, 240, 233));
+            setBorder(new EmptyBorder(10, 12, 10, 8));
+            setPreferredSize(new Dimension(340, 10));
+
+            JPanel top = new JPanel(new BorderLayout(6, 0));
+            top.setOpaque(false);
+            title.setFont(GameGUI.BOLD_FONT);
+            title.setForeground(ACCENT);
+            top.add(title, BorderLayout.CENTER);
+            top.add(GameGUI.button("Close", this::close), BorderLayout.EAST);
+            add(top, BorderLayout.NORTH);
+
+            JPanel middle = new JPanel(new BorderLayout(0, 4));
+            middle.setOpaque(false);
+            board.setPreferredSize(new Dimension(300, 300));
+            board.setController(new GameGUI.BoardController() {
+                @Override
+                public boolean canPick(int square) {
+                    int b = current();
+                    return gui.gameOverText(b) == null && gui.ownerOf(b, square) == boards.getTurn(b);
+                }
+
+                @Override
+                public Set<Integer> targets(int square) {
+                    return gui.legalTargets(current(), square);
+                }
+
+                @Override
+                public void moved(int from, int to) {
+                    tryMove(boards.applyMove(current(), from, to));
+                }
+            });
+            middle.add(board, BorderLayout.CENTER);
+            JPanel nav = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 2));
+            nav.setOpaque(false);
+            nav.add(GameGUI.button("|<", () -> go(0)));
+            nav.add(GameGUI.button("<", () -> go(index - 1)));
+            nav.add(GameGUI.button(">", () -> go(index + 1)));
+            nav.add(GameGUI.button(">|", () -> go(line.size() - 1)));
+            JPanel under = new JPanel(new BorderLayout(0, 2));
+            under.setOpaque(false);
+            under.add(nav, BorderLayout.NORTH);
+            evalLabel.setFont(GameGUI.BODY_FONT);
+            under.add(evalLabel, BorderLayout.CENTER);
+            middle.add(under, BorderLayout.SOUTH);
+            add(middle, BorderLayout.CENTER);
+
+            lineList.setFont(GameGUI.MONO_FONT);
+            lineList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+            lineList.addListSelectionListener(e -> {
+                if (!listUpdating && !e.getValueIsAdjusting() && lineList.getSelectedIndex() >= 0) go(lineList.getSelectedIndex());
+            });
+            movesTable.setFont(GameGUI.BODY_FONT);
+            movesTable.setRowHeight(20);
+            movesTable.setTableHeader(null);
+            movesTable.setShowGrid(false);
+            movesTable.setIntercellSpacing(new Dimension(0, 0));
+            movesTable.setToolTipText("Double-click a move to try it.");
+            movesTable.setDefaultRenderer(Object.class, new DefaultTableCellRenderer() {
+                @Override
+                public Component getTableCellRendererComponent(JTable t, Object v, boolean sel, boolean focus, int row, int col) {
+                    Component c = super.getTableCellRendererComponent(t, v, sel, false, row, col);
+                    if (!sel) c.setForeground(col == 1 && row < moveColors.size() ? moveColors.get(row) : Color.DARK_GRAY);
+                    return c;
+                }
+            });
+            movesTable.addMouseListener(new java.awt.event.MouseAdapter() {
+                @Override
+                public void mouseClicked(java.awt.event.MouseEvent e) {
+                    int row = movesTable.rowAtPoint(e.getPoint());
+                    if (e.getClickCount() == 2 && row >= 0 && row < moveNext.size()) tryMove(moveNext.get(row));
+                }
+            });
+            JScrollPane lineScroll = new JScrollPane(lineList);
+            JScrollPane movesScroll = new JScrollPane(movesTable);
+            for (JScrollPane sp : new JScrollPane[]{lineScroll, movesScroll}) {
+                sp.setBorder(BorderFactory.createEmptyBorder());
+                sp.getViewport().setBackground(Color.WHITE);
+                sp.setPreferredSize(new Dimension(300, 105));
+            }
+            JPanel bottom = new JPanel();
+            bottom.setOpaque(false);
+            bottom.setLayout(new BoxLayout(bottom, BoxLayout.Y_AXIS));
+            for (JComponent c : new JComponent[]{GameGUI.section("Moves played", lineScroll),
+                    GameGUI.section("Moves from here (best first)", movesScroll), backToGame}) {
+                c.setAlignmentX(LEFT_ALIGNMENT);
+                bottom.add(c);
+            }
+            add(bottom, BorderLayout.SOUTH);
+        }
+
+        int current() {
+            return line.get(index);
+        }
+
+        /** Shows a finished puzzle, starting at its final position. */
+        void open(int resultIndex, Duel.Result r) {
+            game = new ArrayList<>();
+            int b = r.start;
+            game.add(b);
+            for (int[] m : r.moveList()) {
+                b = boards.applyMove(b, m[0], m[1]);
+                game.add(b);
+            }
+            line = new ArrayList<>(game);
+            index = line.size() - 1;
+            title.setText("<html>Puzzle " + (resultIndex + 1) + ": " + st.names[r.attacker] + " attacked with "
+                    + (r.symbol == 0 ? "X" : "O") + ", win in " + r.n + "</html>");
+            setVisible(true);
+            refresh();
+            if (getParent() != null) getParent().revalidate();
+        }
+
+        void close() {
+            if (!isVisible()) return;
+            setVisible(false);
+            if (getParent() != null) getParent().revalidate();
+        }
+
+        private void go(int i) {
+            if (line.isEmpty()) return;
+            index = Math.max(0, Math.min(line.size() - 1, i));
+            refresh();
+        }
+
+        /** Tries a move from the current position: anything after it in the line is replaced. */
+        private void tryMove(int next) {
+            while (line.size() > index + 1) line.remove(line.size() - 1);
+            line.add(next);
+            index++;
+            refresh();
+        }
+
+        private void backToGame() {
+            line = new ArrayList<>(game);
+            index = line.size() - 1;
+            refresh();
+        }
+
+        /** How many positions from the start of the line are still the real game's. */
+        private int sharedWithGame() {
+            int k = 0;
+            while (k < line.size() && k < game.size() && line.get(k).equals(game.get(k))) k++;
+            return k;
+        }
+
+        private void refresh() {
+            int b = current();
+            board.setBoard(b);
+            board.lastMove = index > 0 ? boards.moveBetween(line.get(index - 1), b) : null;
+            board.winLine = gui.winningSquares(b);
+            List<GameGUI.MoveEval> evals = gui.evaluateMoves(b);
+            board.arrow = evals.isEmpty() ? null : new int[]{evals.get(0).from, evals.get(0).to};
+            int shared = sharedWithGame();
+            String where = index == 0 ? "Start of the puzzle" : index < shared ? "After move " + index + " of " + (game.size() - 1)
+                    : "Trying your own moves";
+            evalLabel.setForeground(gui.resultColor(b));
+            evalLabel.setText("<html><div style='width:290px'>" + where + ". " + gui.resultText(b) + "</div></html>");
+
+            listUpdating = true;
+            lineModel.clear();
+            lineModel.addElement("Start");
+            for (int k = 1; k < line.size(); k++) {
+                lineModel.addElement(String.format("%2d. ", k) + gui.moveText(line.get(k - 1), line.get(k)) + (k >= shared ? "  (tried)" : ""));
+            }
+            lineList.setSelectedIndex(index);
+            lineList.ensureIndexIsVisible(index);
+            listUpdating = false;
+
+            movesModel.setRowCount(0);
+            moveColors.clear();
+            moveNext.clear();
+            for (GameGUI.MoveEval e : evals) {
+                movesModel.addRow(new Object[]{gui.moveText(b, e.next), e.resultLabel()});
+                moveColors.add(e.color());
+                moveNext.add(e.next);
+            }
+            backToGame.setVisible(!line.equals(game));
+            board.repaint();
+            revalidate();
+        }
+    }
 }

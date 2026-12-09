@@ -84,6 +84,26 @@ public class Duel {
         public int attacker, n;
         /** The attacker's pieces in that minigame: 0 = X, 1 = O. */
         public int symbol;
+        /** The puzzle's starting board and every move played, as "from-to" pairs separated by dots. */
+        public int start = -1;
+        public String moves = "";
+
+        /** The player who lost this minigame (the attacker if they failed, otherwise the defender). */
+        public int loser() {
+            return attackerWon ? 1 - attacker : attacker;
+        }
+
+        /** The moves as {from, to} pairs. */
+        public int[][] moveList() {
+            if (moves == null || moves.isEmpty()) return new int[0][];
+            String[] parts = moves.split("\\.");
+            int[][] out = new int[parts.length][];
+            for (int i = 0; i < parts.length; i++) {
+                String[] ft = parts[i].split("-");
+                out[i] = new int[]{Integer.parseInt(ft[0]), Integer.parseInt(ft[1])};
+            }
+            return out;
+        }
         public boolean attackerWon;
         public String reason;
     }
@@ -174,7 +194,7 @@ public class Duel {
             for (Result r : results) {
                 if (res.length() > 0) res.append(';');
                 res.append(r.attacker).append(',').append(r.n).append(',').append(r.attackerWon ? 1 : 0).append(',')
-                        .append(r.symbol).append(',')
+                        .append(r.symbol).append(',').append(r.start).append(',').append(r.moves).append(',')
                         .append(enc(r.reason));
             }
             m.put("res", res.toString());
@@ -231,13 +251,15 @@ public class Duel {
             String res = m.getOrDefault("res", "");
             if (!res.isEmpty()) {
                 for (String r : res.split(";")) {
-                    String[] f = r.split(",", 5);
+                    String[] f = r.split(",", 7);
                     Result x = new Result();
                     x.attacker = Integer.parseInt(f[0]);
                     x.n = Integer.parseInt(f[1]);
                     x.attackerWon = "1".equals(f[2]);
                     x.symbol = f.length > 3 ? Integer.parseInt(f[3]) : 0;
-                    x.reason = f.length > 4 ? dec(f[4]) : "";
+                    x.start = f.length > 4 ? Integer.parseInt(f[4]) : -1;
+                    x.moves = f.length > 5 ? f[5] : "";
+                    x.reason = f.length > 6 ? dec(f[6]) : "";
                     s.results.add(x);
                 }
             }
@@ -314,6 +336,8 @@ public class Duel {
         private final List<int[]> plan = new ArrayList<>();      // {attacker, n} per minigame
         private final Map<Integer, int[]> puzzleCache = new HashMap<>();
         private final Set<Integer> used = new HashSet<>();
+        private int puzzleStart = -1;
+        private final StringBuilder moveLog = new StringBuilder();
         private long lastTick;
 
         public Match(Boards boards, String hostName, Random rnd) {
@@ -485,6 +509,8 @@ public class Duel {
                 s.xPlayer = s.attacker;                   // only X has 11-move puzzles: the attacker gets X
             }
             s.board = pickPuzzle(s.n, s.symbolOf(s.attacker));
+            puzzleStart = s.board;
+            moveLog.setLength(0);
             s.movesLeft = s.n;
             s.clockMs[0] = s.baseSec[0] * 1000L;
             s.clockMs[1] = s.baseSec[1] * 1000L;
@@ -599,6 +625,8 @@ public class Duel {
             s.board = next;
             s.lastFrom = from;
             s.lastTo = to;
+            if (moveLog.length() > 0) moveLog.append('.');
+            moveLog.append(from).append('-').append(to);
             s.clockMs[player] += s.incSec[player] * 1000L;
             int attSym = s.symbolOf(s.attacker), defSym = 1 - attSym;
             int lines = boards.threeInRowStatus(next);
@@ -637,6 +665,8 @@ public class Duel {
             Result r = new Result();
             r.attacker = s.attacker;
             r.symbol = s.symbolOf(s.attacker);
+            r.start = puzzleStart;
+            r.moves = moveLog.toString();
             r.n = s.n;
             r.attackerWon = attackerWon;
             r.reason = reason;
