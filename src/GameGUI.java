@@ -1110,7 +1110,6 @@ public class GameGUI extends JFrame {
     class PuzzleScreen extends JPanel {
         final BoardPanel boardPanel = new BoardPanel();
         final JComboBox<String> lengthBox = new JComboBox<>();
-        final JCheckBox uniqueOnly = new JCheckBox("Only puzzles with one correct first move");
         final JLabel titleLabel = wrapLabel(BIG_FONT);
         final JLabel infoLabel = wrapLabel(SMALL_FONT);
         final JLabel feedbackLabel = wrapLabel(BODY_FONT);
@@ -1147,9 +1146,6 @@ public class GameGUI extends JFrame {
             }
             lengthBox.setSelectedIndex(Math.min(2, lengthBox.getItemCount() - 1));
             lengthBox.addActionListener(e -> newPuzzle());
-            uniqueOnly.setOpaque(false);
-            uniqueOnly.setFont(BODY_FONT);
-            uniqueOnly.addActionListener(e -> newPuzzle());
 
             boardPanel.setBorder(new EmptyBorder(10, 10, 10, 10));
             add(boardPanel, BorderLayout.CENTER);
@@ -1160,10 +1156,7 @@ public class GameGUI extends JFrame {
             settings.setLayout(new BoxLayout(settings, BoxLayout.Y_AXIS));
             lengthBox.setAlignmentX(LEFT_ALIGNMENT);
             lengthBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, lengthBox.getPreferredSize().height));
-            uniqueOnly.setAlignmentX(LEFT_ALIGNMENT);
             settings.add(lengthBox);
-            settings.add(Box.createVerticalStrut(4));
-            settings.add(uniqueOnly);
             JPanel maker = sectionRow("Puzzle maker", settings);
             maker.setMaximumSize(new Dimension(Integer.MAX_VALUE, maker.getPreferredSize().height));
             side.add(maker);
@@ -1214,15 +1207,15 @@ public class GameGUI extends JFrame {
             return i < 0 ? 1 : lengths.get(i);
         }
 
-        int[] puzzlesFor(int n, boolean unique) {
-            String key = n + "/" + unique;
+        int[] puzzlesFor(int n) {
+            String key = "" + n;
             int[] cached = cache.get(key);
             if (cached != null) return cached;
             List<Integer> found = new ArrayList<>();
             for (int i = 0; i < 900900; i++) {
                 int r = boards.getResult(i);
                 if (boards.getDistance(i) == 2 * n - 1 && (r == 1 || r == 2) && boards.getTurn(i) == r - 1) {
-                    if (!unique || optimalWinningMoves(i).size() == 1) found.add(i);
+                    found.add(i);
                 }
             }
             int[] result = new int[found.size()];
@@ -1232,14 +1225,14 @@ public class GameGUI extends JFrame {
         }
 
         void newPuzzle() {
-            list = puzzlesFor(selectedLength(), uniqueOnly.isSelected());
+            list = puzzlesFor(selectedLength());
             if (list.length == 0) {
                 stopReply();
                 startBoard = -1;
                 current = -1;
                 boardPanel.setBoard(-1);
                 setWrapped(titleLabel, "No puzzles", ACCENT);
-                setWrapped(infoLabel, "No puzzles match these settings. Try another length or allow several first moves.", DRAW);
+                setWrapped(infoLabel, "There are no puzzles of this length. Try another length.", DRAW);
                 feedbackLabel.setText(" ");
                 solutionArea.setText("");
                 return;
@@ -1266,9 +1259,8 @@ public class GameGUI extends JFrame {
             boardPanel.winLine = Collections.emptySet();
             setWrapped(titleLabel, side(solverSide) + " to move and win in " + length + (length == 1 ? " move" : " moves"),
                     sideColor(solverSide));
-            int choices = optimalWinningMoves(board).size();
-            setWrapped(infoLabel, (custom ? "Custom puzzle from the Analyzer" : "Puzzle " + board + " of " + String.format("%,d", list.length) + " with these settings")
-                    + "  \u00b7  " + choices + (choices == 1 ? " correct first move" : " correct first moves"), DRAW);
+            setWrapped(infoLabel, custom ? "Custom puzzle from the Analyzer"
+                    : "Puzzle " + board + " of " + String.format("%,d", list.length) + " of this length", DRAW);
             setWrapped(feedbackLabel, "Your move. Find the fastest way to get three in a row.", Color.DARK_GRAY);
             solutionArea.setText("");
             updateStats();
@@ -1371,7 +1363,7 @@ public class GameGUI extends JFrame {
         void export() {
             if (list.length == 0) return;
             JFileChooser chooser = new JFileChooser();
-            chooser.setSelectedFile(new File("puzzles-win-in-" + selectedLength() + (uniqueOnly.isSelected() ? "-unique" : "") + ".csv"));
+            chooser.setSelectedFile(new File("puzzles-win-in-" + selectedLength() + ".csv"));
             if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
             File file = chooser.getSelectedFile();
             try {
