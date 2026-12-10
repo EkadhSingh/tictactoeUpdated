@@ -45,6 +45,12 @@ public class DuelScreen extends JPanel {
     private Duel.DiscoveryResponder responder;
     private Duel.Connection guestConn;
     private long lastBroadcast;
+    /** Test mode: the guest seat is taken by a robot on this device that plays the engine's best move. */
+    private boolean robot;
+    static final String ROBOT_NAME = "Robot";
+    static final long ROBOT_THINK_MS = 700;           // a short pause so you can see each robot move land
+    private String robotTurnKey = "";
+    private long robotMoveAt;
 
     // ---- guest side ----
     private Duel.Connection hostConn;
@@ -178,6 +184,14 @@ public class DuelScreen extends JPanel {
         hostTip.setForeground(MUTED);
         hostRow.add(hostTip);
         add(box, hostRow);
+
+        add(box, heading("Test against a robot"));
+        JPanel robotRow = row();
+        robotRow.add(GameGUI.button("Play against a robot", this::playRobot));
+        JLabel robotTip = new JLabel("For testing: it always plays the engine's best move.");
+        robotTip.setForeground(MUTED);
+        robotRow.add(robotTip);
+        add(box, robotRow);
 
         add(box, heading("Join a game"));
         JLabel foundTip = new JLabel("Games on your network:");
@@ -568,6 +582,59 @@ public class DuelScreen extends JPanel {
         publish();
     }
 
+    /**
+     * Test mode: a full match on this device against a robot in the guest seat. Nothing goes over the network;
+     * the robot sends its actions straight to the Match, so the same rules and clocks apply as in a real game.
+     */
+    void playRobot() {
+        if (role != Role.NONE) return;
+        role = Role.HOST;
+        me = 0;
+        robot = true;
+        robotTurnKey = "";
+        match = new Duel.Match(boards, myName(), new Random());
+        match.guestJoined(ROBOT_NAME);
+        match.s.message = "Test match against a robot that plays the engine's best move.";
+        publish();
+    }
+
+    /**
+     * The robot's side of the match. It agrees once you agree, presses Next only when both players must
+     * (so it never rushes you past a review), and in a puzzle plays the engine's best move after a short pause:
+     * as attacker the fastest win, as defender the slowest loss.
+     */
+    private void robotAct(long now) {
+        Duel.State s = match.s;
+        String err = null;
+        boolean acted = false;
+        if (Duel.LOBBY.equals(s.phase)) {
+            if (s.agreed[0] && !s.agreed[1]) {
+                err = match.handle(1, new String[]{"AGREE", "1"}, now);
+                acted = true;
+            }
+        } else if (Duel.RESULT.equals(s.phase)) {
+            if (s.gapMode == Duel.GAP_BOTH_NEXT && !s.next[1]) {
+                err = match.handle(1, new String[]{"NEXT"}, now);
+                acted = true;
+            }
+        } else if (Duel.PLAY.equals(s.phase) && s.board >= 0 && s.playerOfSymbol(boards.getTurn(s.board)) == 1) {
+            String key = s.index + "/" + s.board;
+            if (!key.equals(robotTurnKey)) {           // the robot's turn just started: think for a moment
+                robotTurnKey = key;
+                robotMoveAt = now + ROBOT_THINK_MS;
+            } else if (now >= robotMoveAt) {
+                int next = gui.bestMove(s.board, false);
+                int[] mv = next < 0 ? null : boards.moveBetween(s.board, next);
+                if (mv != null) {
+                    err = match.handle(1, new String[]{"MOVE", String.valueOf(mv[0]), String.valueOf(mv[1])}, now);
+                    acted = true;
+                }
+            }
+        }
+        if (err != null) flash("Robot: " + err);
+        if (acted) publish();
+    }
+
     /** A connection reached the hosting device. Only one guest at a time. */
     private void guestArrived(Socket socket) {
         Duel.Connection c;
@@ -753,6 +820,7 @@ public class DuelScreen extends JPanel {
 
     private void backToStart(String message) {
         role = Role.NONE;
+        robot = false;
         st = null;
         shownBoard = -2;
         shownEngineKey = "";
@@ -798,6 +866,7 @@ public class DuelScreen extends JPanel {
             String phase = match.s.phase;
             int index = match.s.index;
             match.tick(now);
+            if (robot) robotAct(now);
             boolean changed = !phase.equals(match.s.phase) || index != match.s.index;
             boolean timed = !Duel.LOBBY.equals(match.s.phase) && !Duel.OVER.equals(match.s.phase);
             if (changed || (timed && now - lastBroadcast >= 500)) publish();   // regular clock sync
@@ -925,7 +994,8 @@ public class DuelScreen extends JPanel {
         agreeButton.setEnabled(guest);
         agreeButton.setText(st.agreed[me] ? "Cancel agreement" : "Agree and start");
         String other = guest ? st.names[1 - me] : "The other player";
-        String a = !guest ? "The match can start once someone joins and you both agree."
+        String a = robot ? "Test match: the robot agrees as soon as you press Agree and start."
+                : !guest ? "The match can start once someone joins and you both agree."
                 : (st.agreed[me] ? "\u2713 You agreed. " : "You haven't agreed yet. ")
                 + (st.agreed[1 - me] ? "\u2713 " + other + " agreed." : other + " hasn't agreed yet.")
                 + " Changing any setting cancels both agreements.";
