@@ -1114,8 +1114,9 @@ public class DuelScreen extends JPanel {
         int symbol = st.symbolOf(player);
         boolean attacking = player == st.attacker;
         String who = player == me ? "You" : st.names[player];
-        String detail = attacking ? "must win within " + st.n + (st.n == 1 ? " move" : " moves")
-                : "must stop " + (st.attacker == me ? "you" : st.names[st.attacker]);
+        String moves = st.n + (st.n == 1 ? " move" : " moves");
+        String detail = attacking ? "must win within " + moves
+                : "must stop " + (st.attacker == me ? "you" : st.names[st.attacker]) + " winning within " + moves;
         badge.setIcon(symbolIcon(symbol, big ? 44 : 32));
         badge.setBackground(attacking ? ATTACK_BG : DEFEND_BG);
         String fg = attacking ? "#ba5412" : "#2458aa";
