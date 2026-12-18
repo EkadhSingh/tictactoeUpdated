@@ -60,7 +60,7 @@ import java.util.function.Consumer;
  * State to the other device after every change. The other device only sends what its player does.
  */
 public class Duel {
-    public static final String PROTOCOL = "PUZZLEDUEL4";   // bumped whenever the messages change
+    public static final String PROTOCOL = "PUZZLEDUEL5";   // bumped whenever the messages change
     public static final int TCP_PORT = 47474;
     public static final int DISCOVERY_PORT = 47475;
     /** What happens between minigames (an agreed setting). Then an n-second timer runs (0 to MAX_GAP_SEC). */
@@ -656,6 +656,13 @@ public class Duel {
                     case "nolimit":
                         s.noLimit = "1".equals(value.trim());
                         break;
+                    case "endmode": {                       // both at once: (played to the end ? 2 : 0) + (no move limit ? 1 : 0)
+                        int v = Integer.parseInt(value.trim());
+                        if (v < 0 || v > 3) return "Unknown choice for how a minigame ends.";
+                        s.toEnd = v >= 2;
+                        s.noLimit = (v & 1) == 1;
+                        break;
+                    }
                     case "atkbonus":
                     case "atkinc":
                     case "defbonus":

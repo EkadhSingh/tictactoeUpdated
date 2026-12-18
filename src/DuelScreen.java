@@ -92,11 +92,14 @@ public class DuelScreen extends JPanel {
 
     // ---- advanced settings card (same agreement rules; shown instead of the lobby while open) ----
     private boolean showingAdvanced;
-    static final String[] END_NAMES = {"As soon as the attacker can no longer force the win",
-            "Only on a win, the clock, or the attacker running out of moves"};
+    /** How a minigame ends: index = (played to the end ? 2 : 0) + (no move limit ? 1 : 0), as Duel's "endmode". */
+    static final String[] END_NAMES = {
+            "As soon as the attacker can no longer force the win in the puzzle's moves",
+            "As soon as the attacker can no longer force a win at all (no move limit)",
+            "Only on a win, the clock, or the attacker running out of moves",
+            "Only on a win, the clock, or a draw (no move limit)"};
     final JComboBox<String> endBox = new JComboBox<>(END_NAMES);
     final JCheckBox engineBox = new JCheckBox("The defender can see the engine");
-    final JCheckBox noLimitBox = new JCheckBox("No move limit: the attacker still scores by solving it in more moves");
     /** Bonus time (s at the start of each puzzle) and increment (s per move) for the attacker [0] and defender [1]. */
     final JSpinner[] bonusSpin = {new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5)),
             new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5))};
@@ -409,11 +412,11 @@ public class DuelScreen extends JPanel {
         endRow.add(new JLabel("A minigame ends:"));
         endRow.add(endBox);
         endBox.addActionListener(e -> {
-            if (!updating && endBox.getSelectedIndex() >= 0) intent("SET", "toend", endBox.getSelectedIndex() == 1 ? "1" : "0");
+            if (!updating && endBox.getSelectedIndex() >= 0) intent("SET", "endmode", "" + endBox.getSelectedIndex());
         });
         add(box, endRow);
-        JLabel endTip = new JLabel("<html><div style='width:500px'>The second choice plays every puzzle out: the attacker "
-                + "can still win after a slip, as long as they get three in a row within their moves.</div></html>");
+        JLabel endTip = new JLabel("<html><div style='width:500px'>\"No move limit\": solving a 3-move puzzle in 4 moves still "
+                + "scores. \"Only on a win...\": every puzzle is played out, so the attacker can still win after a slip.</div></html>");
         endTip.setFont(GameGUI.SMALL_FONT);
         endTip.setForeground(MUTED);
         add(box, endTip);
@@ -442,13 +445,6 @@ public class DuelScreen extends JPanel {
         lookTip.setFont(GameGUI.SMALL_FONT);
         lookTip.setForeground(MUTED);
         add(box, lookTip);
-
-        noLimitBox.setOpaque(false);
-        noLimitBox.setToolTipText("Without this, running out of moves (the puzzle's length) ends the puzzle as held.");
-        noLimitBox.addActionListener(e -> {
-            if (!updating) intent("SET", "nolimit", noLimitBox.isSelected() ? "1" : "0");
-        });
-        add(box, noLimitBox);
 
         // Bonus time and increment by role, on top of each player's own time
         String[] roles = {"Attacker", "Defender"}, keys = {"atk", "def"};
@@ -1329,7 +1325,7 @@ public class DuelScreen extends JPanel {
         showPenaltyInfo(n0, n1);
         listSync.refresh();
         pointsSync.refresh();
-        endBox.setSelectedIndex(st.toEnd ? 1 : 0);
+        endBox.setSelectedIndex((st.toEnd ? 2 : 0) + (st.noLimit ? 1 : 0));
         String names = n0 + "\t" + n1;
         if (!names.equals(lookNames)) {               // the choices name the players
             lookNames = names;
@@ -1340,7 +1336,6 @@ public class DuelScreen extends JPanel {
         }
         lookBox.setSelectedIndex(Math.max(0, Math.min(2, st.look)));
         engineBox.setSelected(st.defEngine);
-        noLimitBox.setSelected(st.noLimit);
         bonusSpin[0].setValue(st.atkBonus);
         bonusSpin[1].setValue(st.defBonus);
         bonusIncSpin[0].setValue(st.atkInc);

@@ -41,6 +41,11 @@ public class OptCheck {
             m.handle(att, new String[]{"MOVE", "" + slow[0], "" + slow[1]}, 0);
             check(!s.results.isEmpty() && !s.results.get(0).attackerWon, "without the option, a slower winning move ends the puzzle as held");
         }
+        // the one "how a minigame ends" dropdown sets both flags
+        for (int v = 0; v < 4; v++) {
+            Duel.Match e = start(four, five, "endmode", "" + v);
+            check(e.s.toEnd == (v >= 2) && e.s.noLimit == (v % 2 == 1), "endmode " + v + " sets played-to-the-end and no-move-limit");
+        }
         // no move limit
         Duel.Match n = null;
         for (int seed = 0; seed < 200 && n == null; seed++) {
