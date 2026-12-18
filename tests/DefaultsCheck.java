@@ -92,7 +92,7 @@ public class DefaultsCheck {
         SwingUtilities.invokeAndWait(() -> { d.newDefault(); d.edName.setText("quick"); d.saveEditedDefault(); });
         check(d.editingDefault && d.edProblem.getText().contains("already"), "a second default with the same name is refused");
         SwingUtilities.invokeAndWait(() -> { d.edName.setText("Long match"); d.edList.setText("2, 3, #4, 5"); d.edPoints.setText("1, 2"); d.saveEditedDefault(); });
-        check(d.edProblem.getText().startsWith("Points"), "points that don't match the list are refused: " + d.edProblem.getText());
+        check(d.edProblem.getText().contains("Points:"), "points that don't match the list are refused: " + d.edProblem.getText());
         SwingUtilities.invokeAndWait(() -> { d.edPoints.setText("1, 2, 3, 4"); d.edEnd.setSelectedIndex(2); d.saveEditedDefault(); });
         check(!d.editingDefault && d.presets.size() == 2, "second default saved");
         shot(d, "editor-closed");

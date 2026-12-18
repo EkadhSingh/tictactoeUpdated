@@ -67,12 +67,12 @@ public class DuelScreen extends JPanel {
     final DefaultListModel<Duel.Found> foundModel = new DefaultListModel<>();
     final JList<Duel.Found> foundList = new JList<>(foundModel);
     final JTextField addressField = new JTextField(16);
-    final JLabel startStatus = GameGUI.wrapLabel(GameGUI.BODY_FONT);
+    final JLabel startStatus = wrapping(GameGUI.BODY_FONT, 470);
     private final JButton refreshButton = GameGUI.button("Look again", this::refreshFound);
 
     // ---- lobby card ----
-    final JLabel playersLabel = GameGUI.wrapLabel(GameGUI.BIG_FONT);
-    final JLabel addressLabel = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
+    final JLabel playersLabel = wrapping(GameGUI.BIG_FONT, 500);
+    final JLabel addressLabel = wrapping(GameGUI.SMALL_FONT, 500);
     final JTextField lobbyNameField = new JTextField(14);
     final JSpinner[] baseSpin = {new JSpinner(new SpinnerNumberModel(30, 1, 3600, 5)), new JSpinner(new SpinnerNumberModel(30, 1, 3600, 5))};
     final JSpinner[] incSpin = {new JSpinner(new SpinnerNumberModel(0, 0, 600, 1)), new JSpinner(new SpinnerNumberModel(0, 0, 600, 1))};
@@ -82,13 +82,13 @@ public class DuelScreen extends JPanel {
     final JSpinner[] penSpin = {new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_PENALTY, 1)),
             new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_PENALTY, 1))};
     final JLabel[] penLabels = {new JLabel(), new JLabel()};
-    final JLabel penaltyInfo = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
+    final JLabel penaltyInfo = wrapping(GameGUI.SMALL_FONT, 500);
     final JTextField listField = new JTextField(20);
     final JLabel listInfo = new JLabel(" ");
     private SyncedField listSync;
     final JButton advancedButton = GameGUI.button("Advanced settings\u2026", this::openAdvanced);
-    final JLabel advancedSummary = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
-    final JLabel problemLabel = GameGUI.wrapLabel(GameGUI.BODY_FONT);
+    final JLabel advancedSummary = wrapping(GameGUI.SMALL_FONT, 500);
+    final JLabel problemLabel = wrapping(GameGUI.BODY_FONT, 500);
     final JButton defaultsButton = GameGUI.button("My defaults\u2026", this::openDefaults);
 
     // ---- "My defaults": saved settings on this device (from the start screen or a lobby) ----
@@ -101,8 +101,8 @@ public class DuelScreen extends JPanel {
     private final Set<String> expandedDefaults = new java.util.HashSet<>();
     private boolean defaultsBuiltForLobby;
     final JPanel defaultsListPanel = new JPanel();
-    final JLabel defaultsNote = GameGUI.wrapLabel(GameGUI.BODY_FONT);
-    final JLabel defaultsLobbyTip = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
+    final JLabel defaultsNote = wrapping(GameGUI.BODY_FONT, 520);
+    final JLabel defaultsLobbyTip = wrapping(GameGUI.SMALL_FONT, 520);
     final JButton saveLobbyDefaultButton = GameGUI.button("Save this lobby's settings as a default\u2026", this::newDefaultFromLobby);
     final JButton defaultsBackButton = GameGUI.button("Back", this::closeDefaults);
     // the editor
@@ -119,7 +119,7 @@ public class DuelScreen extends JPanel {
     final JSpinner edAtkBonus = new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5)), edAtkInc = new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_INC, 1));
     final JSpinner edDefBonus = new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5)), edDefInc = new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_INC, 1));
     final JCheckBox edEngine = new JCheckBox("The defender can see the engine");
-    final JLabel edProblem = GameGUI.wrapLabel(GameGUI.BODY_FONT);
+    final JLabel edProblem = wrapping(GameGUI.BODY_FONT, 520);
 
     // ---- advanced settings card (same agreement rules; shown instead of the lobby while open) ----
     private boolean showingAdvanced;
@@ -151,13 +151,13 @@ public class DuelScreen extends JPanel {
     final JComboBox<String> lookBox = new JComboBox<>(lookModel);
     private String lookNames = "";
     final JTextField pointsField = new JTextField(20);
-    final JLabel pointsInfo = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
+    final JLabel pointsInfo = wrapping(GameGUI.SMALL_FONT, 520);
     private SyncedField pointsSync;
-    final JLabel advAgreeStatus = GameGUI.wrapLabel(GameGUI.BODY_FONT);
-    final JLabel advMessage = GameGUI.wrapLabel(GameGUI.BODY_FONT);
+    final JLabel advAgreeStatus = wrapping(GameGUI.BODY_FONT, 520);
+    final JLabel advMessage = wrapping(GameGUI.BODY_FONT, 520);
     final JButton agreeButton = GameGUI.button("Agree and start", this::toggleAgree);
-    final JLabel agreeStatus = GameGUI.wrapLabel(GameGUI.BODY_FONT);
-    final JLabel lobbyMessage = GameGUI.wrapLabel(GameGUI.BODY_FONT);
+    final JLabel agreeStatus = wrapping(GameGUI.BODY_FONT, 500);
+    final JLabel lobbyMessage = wrapping(GameGUI.BODY_FONT, 500);
 
     // ---- play card ----
     GameGUI.BoardPanel boardPanel;
@@ -718,6 +718,25 @@ public class DuelScreen extends JPanel {
         }
         outer.add(box);
         return outer;
+    }
+
+    /**
+     * A label for messages on the start, lobby and settings screens: plain text set on it wraps at this width instead
+     * of being cut off with "...". Text that is already HTML is used as it is.
+     */
+    static JLabel wrapping(Font font, int width) {
+        JLabel l = new JLabel(" ") {
+            @Override
+            public void setText(String text) {
+                if (text != null && !text.trim().isEmpty() && !text.startsWith("<html>")) {
+                    text = "<html><div style='width:" + width + "px'>" + text.replace("&", "&amp;").replace("<", "&lt;")
+                            .replace(">", "&gt;").replace("\n", "<br>") + "</div></html>";
+                }
+                super.setText(text);
+            }
+        };
+        l.setFont(font);
+        return l;
     }
 
     private static JPanel row() {
