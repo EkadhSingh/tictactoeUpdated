@@ -1220,6 +1220,18 @@ public class Duel {
         return new ArrayList<>(byGame.values());
     }
 
+    /** A Tailscale address: 100.64.0.0 to 100.127.255.255 (the range Tailscale gives out). */
+    public static boolean isTailscale(String ip) {
+        String[] p = ip.split("\\.");
+        if (p.length != 4) return false;
+        try {
+            int a = Integer.parseInt(p[0]), b = Integer.parseInt(p[1]);
+            return a == 100 && b >= 64 && b <= 127;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
     /** This device's IPv4 addresses that another device could connect to. */
     public static List<String> localAddresses() {
         List<String> out = new ArrayList<>();

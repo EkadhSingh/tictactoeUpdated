@@ -247,7 +247,7 @@ public class DuelScreen extends JPanel {
         JPanel box = new JPanel();
         box.setOpaque(false);
         box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        box.setPreferredSize(new Dimension(560, 640));
+        box.setPreferredSize(new Dimension(560, 710));
 
         JLabel rules = new JLabel("<html><div style='width:420px'>Two players on two devices take turns attacking and "
                 + "defending puzzles. The attacker gets the winning side and must win within the puzzle's number of moves; "
@@ -277,6 +277,14 @@ public class DuelScreen extends JPanel {
         robotTip.setForeground(MUTED);
         robotRow.add(robotTip);
         add(box, robotRow);
+
+        add(box, heading("Play over the internet"));
+        JPanel netRow = row();
+        netRow.add(GameGUI.button("How to play online\u2026", this::showOnlineHelp));
+        JLabel netTip = new JLabel("With someone who isn't on your network (uses Tailscale, free).");
+        netTip.setForeground(MUTED);
+        netRow.add(netTip);
+        add(box, netRow);
 
         add(box, heading("My defaults"));
         JPanel defRow = row();
@@ -766,6 +774,56 @@ public class DuelScreen extends JPanel {
         box.add(c);
     }
 
+    /** Step-by-step instructions for playing over the internet with Tailscale. */
+    static final String ONLINE_HELP = "<html><body style='font-family:sans-serif; font-size:12pt'>"
+            + "<h2 style='margin-top:0'>Play over the internet with Tailscale</h2>"
+            + "<p>Tailscale is a free app that links your two computers as if they were on the same network. "
+            + "<b>Both players</b> need it. It's free for personal use.</p>"
+            + "<h3>Once: install it (both players)</h3><ol>"
+            + "<li>Download Tailscale from <a href='https://tailscale.com/download'>tailscale.com/download</a> and "
+            + "install it (on a Mac: the Mac App Store version is fine).</li>"
+            + "<li>Open it and sign in. A Google, Microsoft, Apple or GitHub account works; each player uses their own.</li>"
+            + "<li>Make sure it says <i>Connected</i> (on a Mac, the Tailscale icon in the menu bar).</li></ol>"
+            + "<h3>Once: link your two computers</h3><ol start='4'>"
+            + "<li>The player who will <b>host</b> opens <a href='https://login.tailscale.com/admin/machines'>"
+            + "login.tailscale.com/admin/machines</a>, opens the <b>\u2026</b> menu next to their computer, chooses "
+            + "<b>Share</b>, then <b>Copy invite link</b>, and sends that link to the other player.</li>"
+            + "<li>The other player opens the link and accepts. (To host the other way round too, they share their "
+            + "computer the same way.)</li></ol>"
+            + "<h3>Every time you play</h3><ol start='6'>"
+            + "<li>Both players: make sure Tailscale is connected.</li>"
+            + "<li>The host presses <b>Host a game</b>. The lobby shows the address to give the other player "
+            + "(<i>Over Tailscale: ...</i>, starting with 100.).</li>"
+            + "<li>The other player types that address in <b>Or join by address</b> and presses <b>Join</b>.</li></ol>"
+            + "<h3>If it doesn't connect</h3><ul>"
+            + "<li>Games over Tailscale don't appear in \"Games on your network\": type the address.</li>"
+            + "<li>On a Mac, if the host is asked whether to allow incoming connections for Java, click <b>Allow</b>.</li>"
+            + "<li>Check that both players show as connected in the Tailscale app, and that the invite was accepted.</li>"
+            + "<li>Both players need the same version of this game.</li></ul>"
+            + "</body></html>";
+
+    void showOnlineHelp() {
+        JEditorPane text = new JEditorPane("text/html", ONLINE_HELP);
+        text.setEditable(false);
+        text.setBackground(Color.WHITE);
+        text.setBorder(new EmptyBorder(12, 14, 12, 14));
+        text.addHyperlinkListener(e -> {
+            if (e.getEventType() != javax.swing.event.HyperlinkEvent.EventType.ACTIVATED || e.getURL() == null) return;
+            try {
+                Desktop.getDesktop().browse(e.getURL().toURI());
+            } catch (Exception ex) {
+                JOptionPane.showMessageDialog(this, "Open this address in your browser:\n" + e.getURL(), "Link",
+                        JOptionPane.INFORMATION_MESSAGE);
+            }
+        });
+        JScrollPane scroll = new JScrollPane(text, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setPreferredSize(new Dimension(620, 560));
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        SwingUtilities.invokeLater(() -> scroll.getVerticalScrollBar().setValue(0));
+        JOptionPane.showMessageDialog(this, scroll, "How to play online", JOptionPane.PLAIN_MESSAGE);
+    }
+
     // =====================================================================
     // My defaults: the player's own saved settings, on this device
     // =====================================================================
@@ -1230,13 +1288,19 @@ public class DuelScreen extends JPanel {
         server.acceptLoop(socket -> SwingUtilities.invokeLater(() -> guestArrived(socket)));
         List<String> addrs = Duel.localAddresses();
         String port = server.port() == Duel.TCP_PORT ? "" : ":" + server.port();
-        StringBuilder a = new StringBuilder("Others can find this game on your network");
-        if (!addrs.isEmpty()) {
-            a.append(", or join by typing ").append(addrs.get(0)).append(port);
-            for (int i = 1; i < addrs.size(); i++) a.append(" or ").append(addrs.get(i)).append(port);
+        List<String> lan = new ArrayList<>(), tail = new ArrayList<>();
+        for (String ad : addrs) (Duel.isTailscale(ad) ? tail : lan).add(ad + port);
+        StringBuilder a = new StringBuilder();
+        if (!tail.isEmpty()) {
+            a.append("<b>Over Tailscale: the other player types ").append(String.join(" or ", tail))
+                    .append(" in \"Join by address\".</b><br>");
         }
-        a.append(". Over the internet: forward TCP port ").append(server.port())
-                .append(" on your router to this computer, or use a tool like Tailscale and give them that address.");
+        a.append("Others can find this game on your network");
+        if (!lan.isEmpty()) a.append(", or join by typing ").append(String.join(" or ", lan));
+        a.append(".");
+        if (tail.isEmpty()) {
+            a.append(" To play someone who isn't on your network, see \"How to play online\" on the start screen.");
+        }
         addressLabel.setText("<html><div style='width:470px'>" + a + "</div></html>");
         publish();
     }

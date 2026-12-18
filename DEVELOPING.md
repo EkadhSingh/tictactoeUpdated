@@ -124,6 +124,12 @@ soon as the player behind can't win or draw, counting the points of each minigam
 limit): its index is `(toEnd ? 2 : 0) + (noLimit ? 1 : 0)`, sent as the `endmode` intent. The older `toend` and
 `nolimit` intents still work (the tests use them).
 
+### Playing over the internet
+
+Duels connect directly (TCP 47474), so players on different networks use Tailscale: the start screen's "How to play
+online..." button shows the steps (`DuelScreen.ONLINE_HELP`), and the host's lobby shows its Tailscale address
+(100.64.0.0/10, `Duel.isTailscale`) as the one to type in "Join by address". UDP discovery doesn't cross Tailscale.
+
 ### My defaults
 
 `DuelDefaults.java` keeps a player's saved settings in `~/.three-in-a-row/duel-defaults.txt` (plain text, one
