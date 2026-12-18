@@ -9,7 +9,7 @@ import java.util.function.Consumer;
  *
  * On your turn you move one of your pieces one cell left/right, forward/back or up/down into an empty cell.
  * You win when 3 pieces of ONE of your colours are in a line, in any of the 13 directions: straight, diagonally
- * across a face, or corner-to-corner through the cube. A player with no legal move loses.
+ * across a face, or corner-to-corner through the cube. If the player to move has no legal move, the game is a draw.
  *
  *  - 4x4x4: four colours, 8 pieces each. Red + Blue play against Green + Yellow.
  *  - 3x3x3: X against O, 5 pieces each, with a fixed brick in the centre cell that nothing can enter
@@ -332,14 +332,12 @@ public class Game3D {
         return result;
     }
 
-    /** -1 while the game is on; otherwise the winning player (0 = first player, 1 = second). */
+    /** -1 while the game is on or drawn; otherwise the winning player (0 = first player, 1 = second). */
     public int winner() {
         for (int col = 0; col < bb.length; col++) {
             for (long L : v.lineMask) if ((bb[col] & L) == L) return v.playerOf(col);
         }
-        int[] buf = new int[96];
-        if (generateMoves(buf) == 0) return 1 - turn; // no legal move: the side to move loses
-        return -1;
+        return -1;                                    // (no legal move is a draw, not a win for anyone)
     }
 
     // =====================================================================
@@ -387,7 +385,7 @@ public class Game3D {
             }
 
             public int bestScore() {
-                return scores.length == 0 ? -WIN : scores[0];
+                return scores.length == 0 ? 0 : scores[0];   // no legal move: a draw
             }
         }
 
@@ -497,7 +495,7 @@ public class Game3D {
 
             int[] moves = moveBuf[ply];
             int n = pos.generateMoves(moves);
-            if (n == 0) return -(WIN - ply);                      // no legal move: lost
+            if (n == 0) return 0;                                 // no legal move: a draw
             for (int i = 0; i < n; i++) {
                 if (pos.completesLine(moves[i])) return WIN - ply - 1; // wins on this move
             }

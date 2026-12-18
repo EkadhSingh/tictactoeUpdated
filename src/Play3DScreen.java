@@ -361,7 +361,7 @@ public class Play3DScreen extends JPanel {
             return variant.colorNames[col] + inARow + variant.playerNames[variant.playerOf(col)] + " wins!";
         }
         if (p.legalMoves().length == 0) {
-            return variant.playerNames[p.turn] + " has no legal moves \u2014 " + variant.playerNames[1 - p.turn] + " wins!";
+            return variant.playerNames[p.turn] + " has no legal moves \u2014 it's a draw.";
         }
         if (repetitions() >= 3) return "Draw \u2014 the same position came up three times.";
         return null;

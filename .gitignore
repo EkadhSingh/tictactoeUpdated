@@ -28,3 +28,8 @@ bin/
 ### Mac OS ###
 .DS_Store
 backup-before-gui-fix/
+
+### Solved tables from solver/ (large; rebuild with the solver) ###
+solver/*.bin
+solver/solve
+solver/*.gz

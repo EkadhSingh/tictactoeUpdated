@@ -753,7 +753,8 @@ public class Duel {
                 if ((lines & (attSym + 1)) != 0) {
                     endMinigame(true, s.names[s.attacker] + " got three in a row.");
                 } else if (stuck) {
-                    endMinigame(true, s.names[s.defender()] + " has no legal moves left.");
+                    // No legal moves is a draw, so the attacker hasn't won
+                    endMinigame(false, s.names[s.defender()] + " has no legal moves: the game is a draw, so the puzzle isn't solved.");
                 } else if (s.toEnd) {
                     // Played to the end: only a win, the clock or running out of moves ends it
                     if (s.movesLeft <= 0) endMinigame(false, s.names[s.attacker] + " ran out of moves.");
@@ -773,7 +774,7 @@ public class Duel {
                 if ((lines & (defSym + 1)) != 0) {
                     endMinigame(false, s.names[s.defender()] + " got three in a row.");
                 } else if (stuck) {
-                    endMinigame(false, s.names[s.attacker] + " has no legal moves left.");
+                    endMinigame(false, s.names[s.attacker] + " has no legal moves: the game is a draw, so the puzzle isn't solved.");
                 } else {
                     s.running = s.attacker;
                 }

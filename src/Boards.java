@@ -9,14 +9,16 @@ public class Boards {
     private byte[][] boards495 = new byte[4][495];
     private short[] search1820 = new short[28561];
     private short[] search495 = new short[6561];
-    private int boardsChanged;
     boolean x3 = false;
     boolean y3 = false;
 
     // The solved table is saved in this file so it doesn't have to be recalculated every time the program starts
     public static final String SAVE_FILE_NAME = "boards900900.dat";
     private static final int SAVE_MAGIC = 0x34783442; // "4x4B"
-    private static final int SAVE_VERSION = 1;
+    // Version 2: a side with no legal moves is a draw (version 1 counted it as a loss). Older save files are re-solved.
+    private static final int SAVE_VERSION = 2;
+    /** The rule for a side to move with no legal moves: false = the game is a draw (current rule), true = that side loses. */
+    static boolean noMovesLoses = false;
     private boolean loadedFromFile = false;
 
     public Boards() {
@@ -33,9 +35,7 @@ public class Boards {
         // No usable save file: solve every position (a few seconds), then save the result for next time
         create900900Boards();
         whosTurn();
-        firstRound();
-        nextRoundsToRun();
-        howManyMovesToWinToRun();
+        solve();
         File target = saved != null ? saved : new File(SAVE_FILE_NAME);
         saveToFile(target);
     }
@@ -141,230 +141,72 @@ public class Boards {
             System.out.println(puzzle);
         }
     }
-    private void howManyMovesToWinToRun() {
-        while (true) {
-            boolean anyUnsolvedProblems = false;
-            for (int i=0;i<900900;i++) {
-                if (boards900900[10][i]>=100||(boards900900[9][i]!=0&&boards900900[10][i]<-1)) {
-                    anyUnsolvedProblems=true;
-                }
-            }
-            if (anyUnsolvedProblems==true) {
-                howManyMovesToWin();
-            }
-            else {
-                break;
-            }
-        }
-        for(int i=0;i<900900;i++) {
-            if (boards900900[9][i]==0) {
-                boards900900[10][i]=0;
-            }
-        }
-        // Repeat until nothing changes (same result as comparing deep copies, without copying 10 MB every pass)
-        while (howManyMovesToWinPart2()) {
-        }
-    }
-
-    private byte[][] deepCopyOfBoards900900() {
-        byte[][] output =  new byte[11][900900];
-        for (int i=0;i<11;i++) {
-            for (int j=0;j<900900;j++) {
-                output[i][j] =boards900900[i][j];
-            }
-        }
-        return output;
-    }
-
-    private void howManyMovesToWin() {
-        int[] boards1d = new int[8];
-        for (int i=0;i<900900;i++) {
+    /**
+     * Solves every position with retrograde analysis, one ply at a time. Fills slot 9 (result) and slot 10 (plies to the
+     * win with best play: the winner takes the fastest win, the loser holds out longest).
+     * - Three in a row on the board: that side has won (slot 10 = 0); both sides = impossible (3).
+     * - The side to move has no legal moves: a draw (or a loss, if noMovesLoses), with 0 plies to go.
+     * - Pass n (odd): an unsolved position wins in n if some move reaches a position lost in n-1 for the opponent.
+     * - Pass n (even): it loses in n if every move reaches a position the opponent wins, the slowest in n-1.
+     * Positions still unsolved when two passes in a row change nothing are draws.
+     */
+    private void solve() {
+        final int n = 900900;
+        byte[] turn = boards900900[8], res = boards900900[9], dist = boards900900[10];
+        int[][] kids = new int[n][];
+        boolean[] done = new boolean[n];
+        for (int i = 0; i < n; i++) {
             anyThreeInRows(i);
-            if (x3==false&&y3==false) {
-                boards1d[0]=boards900900[0][i];
-                boards1d[1]=boards900900[1][i];
-                boards1d[2]=boards900900[2][i];
-                boards1d[3]=boards900900[3][i];
-                boards1d[4]=boards900900[4][i];
-                boards1d[5]=boards900900[5][i];
-                boards1d[6]=boards900900[6][i];
-                boards1d[7]=boards900900[7][i];
-                int[] possibleBoards = new int[16];
-                byte possibleBoardNumber=0;
-                boolean[] filled = new boolean[16];
-                for (int j=0;j<8;j++) {
-                    filled[boards1d[j]-1]=true;
-                }
-                if (boards900900[8][i]==0) {
-                    for (int j=0;j<4;j++) {
-
-                        if (boards1d[j]>4) {
-                            boards1d[j]-=4;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]+=4;
-                        }
-                        if (boards1d[j]!=1&&boards1d[j]!=5&&boards1d[j]!=9&&boards1d[j]!=13) {
-                            boards1d[j]-=1;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]+=1;
-                        }
-                        if (boards1d[j]<13) {
-                            boards1d[j]+=4;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]-=4;
-                        }
-                        if (boards1d[j]!=16&&boards1d[j]!=12&&boards1d[j]!=8&&boards1d[j]!=4) {
-                            boards1d[j]+=1;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]-=1;
-                        }
-                    }
-                }
-                else {
-                    for (int j=4;j<8;j++) {
-
-                        if (boards1d[j]>4) {
-                            boards1d[j]-=4;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]+=4;
-                        }
-                        if (boards1d[j]!=1&&boards1d[j]!=5&&boards1d[j]!=9&&boards1d[j]!=13) {
-                            boards1d[j]-=1;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]+=1;
-                        }
-                        if (boards1d[j]<13) {
-                            boards1d[j]+=4;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]-=4;
-                        }
-                        if (boards1d[j]!=16&&boards1d[j]!=12&&boards1d[j]!=8&&boards1d[j]!=4) {
-                            boards1d[j]+=1;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]-=1;
-                        }
-                    }
-                }
-
-                if (possibleBoardNumber==0) {
-                    // The side to move has no legal moves and has already lost: the game is over, 0 moves to go.
-                    boards900900[10][i]=0;
-                    continue;
-                }
-
-                if (boards900900[8][i]==0&&boards900900[9][i]==2) {
-                    byte fastestWin = 0;
-                    for (int j=0;j<possibleBoardNumber;j++) {
-                        if (boards900900[10][possibleBoards[j]]>fastestWin&&boards900900[10][possibleBoards[j]]>=0) {
-                            fastestWin=boards900900[10][possibleBoards[j]];
-                        }
-                    }
-                    fastestWin++;
-                    boards900900[10][i]=fastestWin;
-                }
-                if (boards900900[8][i]==1&&boards900900[9][i]==1) {
-                    byte fastestWin = 0;
-                    for (int j=0;j<possibleBoardNumber;j++) {
-                        if (boards900900[10][possibleBoards[j]]>fastestWin&&boards900900[10][possibleBoards[j]]>=0) {
-                            fastestWin=boards900900[10][possibleBoards[j]];
-                        }
-                    }
-                    fastestWin++;
-                    boards900900[10][i]=fastestWin;
-                }
-                if (boards900900[8][i]==0&&boards900900[9][i]==1) {
-                    byte fastestWin = 100;
-                    for (int j=0;j<possibleBoardNumber;j++) {
-                        if (boards900900[9][possibleBoards[j]]==1&&boards900900[10][possibleBoards[j]]<fastestWin&&boards900900[10][possibleBoards[j]]>=0) {
-                            fastestWin=boards900900[10][possibleBoards[j]];
-                        }
-                    }
-                    fastestWin++;
-                    boards900900[10][i]=fastestWin;
-                }
-                if (boards900900[8][i]==1&&boards900900[9][i]==2) {
-                    byte fastestWin = 100;
-                    for (int j=0;j<possibleBoardNumber;j++) {
-                        if (boards900900[9][possibleBoards[j]]==2&&boards900900[10][possibleBoards[j]]<fastestWin&&boards900900[10][possibleBoards[j]]>=0) {
-                            fastestWin=boards900900[10][possibleBoards[j]];
-                        }
-                    }
-                    fastestWin++;
-                    boards900900[10][i]=fastestWin;
-                }
+            dist[i] = 0;
+            if (x3 || y3) {
+                res[i] = (byte) (x3 && y3 ? 3 : x3 ? 1 : 2);
+                done[i] = true;
+                continue;
+            }
+            kids[i] = findPossibleMoves(i);
+            res[i] = 0;
+            if (kids[i].length == 0) {
+                if (noMovesLoses) res[i] = (byte) (turn[i] == 0 ? 2 : 1);
+                done[i] = true;                           // a draw (or a loss) right away: nothing to search
             }
         }
-    }
-
-    // Returns true if any distance changed during this pass
-    private boolean howManyMovesToWinPart2() {
-        boolean changed = false;
-        for(int i = 0; i < 900900; i++) {
-            if (boards900900[10][i]==0) {
-                continue;
-            }
-            int[] possibleMoves = findPossibleMoves(i);
-            if (possibleMoves.length==0) {
-                continue;
-            }
-            byte turn = boards900900[8][i];
-            byte result = boards900900[9][i];
-            int newValue;
-            if ((turn==0 && result==1) || (turn==1 && result==2)) {
-                // The side to move is winning: it picks the fastest win
-                int min = 1000;
-                for (int possibleMove : possibleMoves) {
-                    if (boards900900[10][possibleMove] < min && boards900900[9][possibleMove] == result) {
-                        min = boards900900[10][possibleMove];
+        int idle = 0;
+        for (int ply = 1; idle < 2 && ply < 127; ply++) {
+            boolean changed = false;
+            for (int i = 0; i < n; i++) {
+                if (done[i]) continue;
+                byte mine = (byte) (turn[i] + 1), theirs = (byte) (2 - turn[i]);
+                if (ply % 2 == 1) {
+                    for (int c : kids[i]) {
+                        if (done[c] && res[c] == mine && dist[c] == ply - 1) {
+                            res[i] = mine;
+                            dist[i] = (byte) ply;
+                            done[i] = true;
+                            changed = true;
+                            break;
+                        }
+                    }
+                } else {
+                    int max = -1;
+                    for (int c : kids[i]) {
+                        if (!done[c] || res[c] != theirs) {
+                            max = -1;
+                            break;
+                        }
+                        max = Math.max(max, dist[c]);
+                    }
+                    if (max == ply - 1) {
+                        res[i] = theirs;
+                        dist[i] = (byte) ply;
+                        done[i] = true;
+                        changed = true;
                     }
                 }
-                newValue = min+1;
             }
-            else if ((turn==1 && result==1) || (turn==0 && result==2)) {
-                // The side to move is losing: it delays the loss as long as possible
-                int max = 0;
-                for (int possibleMove : possibleMoves) {
-                    if (boards900900[10][possibleMove] > max && boards900900[9][possibleMove] == result) {
-                        max = boards900900[10][possibleMove];
-                    }
-                }
-                newValue = max+1;
-            }
-            else {
-                continue;
-            }
-            if (boards900900[10][i] != (byte) newValue) {
-                boards900900[10][i] = (byte) newValue;
-                changed = true;
-            }
+            idle = changed ? 0 : idle + 1;
         }
-        return changed;
+        // Anything left is a draw (res 0, dist 0 already)
     }
-
     public void howManyUnsolvedBoards() {
         int a=0;
         for (int i=0;i<900900;i++) {
@@ -542,147 +384,6 @@ public class Boards {
             winningStatus = -1;
         }
         return winningStatus;
-    }
-
-    private void nextRoundsToRun() {
-        do {
-            boardsChanged=0;
-            nextRounds();
-        }while (boardsChanged>0);
-    }
-    private void nextRounds() {
-        int[] boards1d = new int[8];
-        for (int i=0;i<900900;i++) {
-            if (boards900900[9][i]==0) {
-                boards1d[0]=boards900900[0][i];
-                boards1d[1]=boards900900[1][i];
-                boards1d[2]=boards900900[2][i];
-                boards1d[3]=boards900900[3][i];
-                boards1d[4]=boards900900[4][i];
-                boards1d[5]=boards900900[5][i];
-                boards1d[6]=boards900900[6][i];
-                boards1d[7]=boards900900[7][i];
-                int[] possibleBoards = new int[16];
-                byte possibleBoardNumber=0;
-                boolean[] filled = new boolean[16];
-                for (int j=0;j<8;j++) {
-                    filled[boards1d[j]-1]=true;
-                }
-                if (boards900900[8][i]==0) {
-                    for (int j=0;j<4;j++) {
-
-                        if (boards1d[j]>4) {
-                            boards1d[j]-=4;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]+=4;
-                        }
-                        if (boards1d[j]!=1&&boards1d[j]!=5&&boards1d[j]!=9&&boards1d[j]!=13) {
-                            boards1d[j]-=1;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]+=1;
-                        }
-                        if (boards1d[j]<13) {
-                            boards1d[j]+=4;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]-=4;
-                        }
-                        if (boards1d[j]!=16&&boards1d[j]!=12&&boards1d[j]!=8&&boards1d[j]!=4) {
-                            boards1d[j]+=1;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]-=1;
-                        }
-                    }
-                }
-                else {
-                    for (int j=4;j<8;j++) {
-
-                        if (boards1d[j]>4) {
-                            boards1d[j]-=4;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]+=4;
-                        }
-                        if (boards1d[j]!=1&&boards1d[j]!=5&&boards1d[j]!=9&&boards1d[j]!=13) {
-                            boards1d[j]-=1;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]+=1;
-                        }
-                        if (boards1d[j]<13) {
-                            boards1d[j]+=4;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]-=4;
-                        }
-                        if (boards1d[j]!=16&&boards1d[j]!=12&&boards1d[j]!=8&&boards1d[j]!=4) {
-                            boards1d[j]+=1;
-                            if (filled[boards1d[j]-1]==false) {
-                                possibleBoards[possibleBoardNumber]=peiceSpotsToBoardNumber(boards1d[0],boards1d[1],boards1d[2],boards1d[3],boards1d[4],boards1d[5],boards1d[6],boards1d[7]);
-                                possibleBoardNumber++;
-                            }
-                            boards1d[j]-=1;
-                        }
-                    }
-                }
-                int[] possibleBoardsResults = new int[possibleBoardNumber];
-                for (int j=0;j<possibleBoardNumber;j++) {
-                    possibleBoardsResults[j]=boards900900[9][possibleBoards[j]];
-                }
-                boolean is1=true;
-                boolean is2=true;
-                boolean maybe1=false;
-                boolean maybe2=false;
-                for (int j=0;j<possibleBoardNumber;j++) {
-                    if (possibleBoardsResults[j]!=1) {
-                        is1=false;
-                    }
-                    if (possibleBoardsResults[j]!=2) {
-                        is2=false;
-                    }
-                    if (possibleBoardsResults[j]==1) {
-                        maybe1=true;
-                    }
-                    if (possibleBoardsResults[j]==2) {
-                        maybe2=true;
-                    }
-                }
-                if (boards900900[8][i]==0&&is2==true) {
-                    boards900900[9][i]=2;
-                    boardsChanged++;
-                }
-                if (boards900900[8][i]==1&&is1==true) {
-                    boards900900[9][i]=1;
-                    boardsChanged++;
-                }
-                if (boards900900[8][i]==0&&maybe1==true) {
-                    boards900900[9][i]=1;
-                    boardsChanged++;
-                }
-                if (boards900900[8][i]==1&&maybe2==true) {
-                    boards900900[9][i]=2;
-                    boardsChanged++;
-                }
-
-            }
-        }
     }
     public int peiceSpotsToBoardNumber(int[] input) {
         return peiceSpotsToBoardNumber(input[0],input[1],input[2],input[3],input[4],input[5],input[6],input[7]);
@@ -960,23 +661,6 @@ public class Boards {
             }
         }
     }
-    private void firstRound() {
-        for (int z=0;z<900900;z++) {
-            anyThreeInRows(z);
-            if (x3==true&&y3==true) {
-                boards900900[9][z]=3;
-                boards900900[10][z]=0;
-            }
-            else if (x3==true) {
-                boards900900[9][z]=1;
-                boards900900[10][z]=0;
-            }
-            else if (y3==true) {
-                boards900900[9][z]=2;
-                boards900900[10][z]=0;
-            }
-        }
-    }
     public void print495Boards(int boardNumber) {
         for (byte z=0;z<4;z++) {
             System.out.print(boards495[z][boardNumber]+" ");
@@ -1037,7 +721,7 @@ public class Boards {
         return status;
     }
 
-    // A game is over when someone has three in a row or the side to move has no legal move (and so loses)
+    // A game is over when someone has three in a row or the side to move has no legal move (a draw)
     public boolean isGameOver(int boardNumber) {
         return threeInRowStatus(boardNumber)!=0 || findPossibleMoves(boardNumber).length==0;
     }

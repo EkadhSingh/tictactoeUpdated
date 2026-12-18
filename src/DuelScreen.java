@@ -1333,7 +1333,7 @@ public class DuelScreen extends JPanel {
             int toMove = boards.getTurn(st.board);
             List<GameGUI.MoveEval> evals = gui.evaluateMoves(st.board);
             for (GameGUI.MoveEval e : evals) {
-                engineModel.addRow(new Object[]{gui.moveText(st.board, e.next, st.swapped()), e.resultLabel()});
+                engineModel.addRow(new Object[]{gui.moveText(st.board, (int) e.next, st.swapped()), e.resultLabel()});
                 engineColors.add(e.color());
             }
             int need = (boards.getDistance(st.board) + 1) / 2;
@@ -1739,9 +1739,9 @@ public class DuelScreen extends JPanel {
             moveColors.clear();
             moveNext.clear();
             for (GameGUI.MoveEval e : evals) {
-                movesModel.addRow(new Object[]{gui.moveText(b, e.next, swap), e.resultLabel()});
+                movesModel.addRow(new Object[]{gui.moveText(b, (int) e.next, swap), e.resultLabel()});
                 moveColors.add(e.color());
-                moveNext.add(e.next);
+                moveNext.add((int) e.next);
             }
             backToGame.setVisible(!line.equals(game));
             board.repaint();
