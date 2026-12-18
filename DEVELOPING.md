@@ -19,7 +19,7 @@ classes:
 | File | What | Size | In git |
 |---|---|---|---|
 | `boards900900.dat` | 4x4 solved table (written by `Boards` if missing; takes about a second) | 0.5 MB | yes |
-| `solved_5x5_6_wins.bin` | 5x5 solved game, compact format (see below) | 2.5 MB | yes |
+| `solved_5x5_6_wins4.bin` | 5x5 solved game, compact format (see below) | 0.48 MB | yes |
 | `solver/solved_5x5_6.bin` | 5x5 full table (one byte per position); only needed to re-check things | 610 MB | no (`.gitignore`) |
 
 Without the 5x5 file, the 5x5 screens explain how to build it, and duels refuse lists with 5x5 (`#`) entries.
@@ -45,7 +45,8 @@ Without the 5x5 file, the 5x5 screens explain how to build it, and duels refuse 
 | `GameGUI.java` | Window, home screen, navigation. `View` = every display helper for one board (result text, move scoring, best line...). `BoardPanel` draws any board size; also a "placing" mode. `PuzzleScreen` and `AnalyzerScreen` take a `View`, so 4x4 and 5x5 share one implementation. `PlayScreen` (4x4 games). Export/import plumbing (`saveText`, `importFile`, `openDoc`). |
 | `Exports.java` | Text format for export/import (documented at the top of the file) and its parser. |
 | `Duel.java` | Puzzle duel rules: settings, `State` (sent over the network), `Match` (the referee, runs on the host), networking (TCP 47474, UDP discovery 47475). |
-| `DuelScreen.java` | Duel UI: start screen, lobby, advanced settings, play screen, between-puzzles screen, review sidebar, robot test mode. |
+| `DuelScreen.java` | Duel UI: start screen, lobby, advanced settings, My defaults (list + editor), play screen, between-puzzles screen, review sidebar, robot test mode. |
+| `DuelDefaults.java` | A player's saved duel settings ("My defaults"): the file on their device and the me/opponent mapping. |
 | `Game3D.java`, `Play3DScreen.java` | The 7x7 game (four in a row, 14 pieces each), played with a look-ahead search, not a table. The names are left over from removed 3D cube games. |
 | `Main.java` | Old command-line entry point (prints puzzles). |
 
@@ -56,21 +57,30 @@ Without the 5x5 file, the 5x5 screens explain how to build it, and duels refuse 
 `index = class(X's pieces) * C(n*n - p, p) + rank(O's pieces among the free squares, in standard orientation)`.
 `Rules.Five` reproduces this indexing exactly (checked against the C code on 200,000 positions).
 
-`solved_5x5_6_wins.bin` stores only **wins of 3 or more moves** (1.9 million positions, sorted per length, delta +
-varint). Everything else is worked out on the fly:
+`solved_5x5_6_wins4.bin` stores only **wins of 4 or more moves** (323,506 positions, sorted per length, delta +
+varint, then the whole body deflated with zlib; the 20-byte header "TWW2", N, P, minStored, maxLen stays plain).
+Everything else is worked out on the fly:
 
 - win in 1: some move makes three in a row;
 - win in 2: some move leaves the opponent lost in 2 plies (no immediate win for them, they have a move, and every
   move they have lets us make three);
+- win in 3: some move leaves the opponent lost in at most 4 plies (no immediate win for them, they have a move, and
+  every move they have lets us win in 1 or 2);
 - loss: every move gives the opponent a win; the length is the longest of those plus one;
 - draw: anything else (including no legal move).
 
 `solve 5 6 - wins=FILE checkderived` re-solves (about 5 minutes on 2 cores, 1.2 GB of memory), writes the compact
-file and checks the worked-out value against the full table for all 610 million positions (it passed: 0
-differences). Puzzles of 1-2 moves are found by trying random positions (about 1 in 3 is a win in 1, 1 in 50 a win
-in 2), so they're instant but not indexed; counts for every length are in the file header.
+file and checks the worked-out value against the full table for all 610 million positions. `min=3` also stores
+3-move wins (the old 2.5 MB file, `solved_5x5_6_wins.bin`, which was checked that way with 0 differences); the
+default `min=4` file was checked against that one with `tests/FiveCompare` (all 255 million positions without a
+line: 0 differences, 1,566,059 worked-out 3-move wins) and on 4x4 against the full table. Puzzles of 1-3 moves are
+found by trying random positions (about 1 in 3 is a win in 1, 1 in 50 a win in 2, 1 in 400 a win in 3; a 3-move
+puzzle takes a few ms), so they aren't indexed; counts for every length are in the file header. Timings against
+the old file: loading 64 ms instead of 255 ms; a position plus all its moves' values about 0.04 ms instead of 0.02.
+The reader also accepts uncompressed ("TWW1") and `min=3` files.
 
-Building the solver: `clang -O3 -o solver/solve solver/solve.c` (add `-fopenmp` where available for all cores).
+Building the solver: `clang -O3 -o solver/solve solver/solve.c -lz` (add `-fopenmp` where available for all
+cores).
 Other modes: `solve N P table.bin` writes the full table; `solve verify N P table.bin` re-checks a full table;
 `solve 4 4 - check.txt` compares with the Java 4x4 table exported as `xmask omask turn result dist` lines.
 
@@ -102,7 +112,9 @@ length, plus `Duel.FIVE` (100) for 5x5; use `isFive`, `lengthOf`, `sizeOf`, `ent
 5. `DuelScreen`: a control on the lobby or `buildAdvanced()` that sends `intent("SET", key, value)` unless
    `updating`; set the control from `st` in `showLobby()` (inside `updating = true`); mention it in
    `advancedSummaryText()` if it isn't the default.
-6. Bump `Duel.PROTOCOL`. Update this file and `tests/OptCheck.java`.
+6. Add it to `DuelDefaults.Preset` (field, `fromState`, `toSettings`, `describe`, the file's `format`/`parse`) and
+   to the default editor in `DuelScreen.buildDefaultEditor()` / `openEditor()` / `editedPreset()`.
+7. Bump `Duel.PROTOCOL`. Update this file and `tests/OptCheck.java`.
 
 Current settings: time and increment per player, puzzle list, points per entry, penalty per player, between-minigames
 mode and timer, how a minigame ends, attacker/defender bonus time and increment, defender engine, symbols display.
@@ -110,7 +122,16 @@ mode and timer, how a minigame ends, attacker/defender bonus time and increment,
 limit): its index is `(toEnd ? 2 : 0) + (noLimit ? 1 : 0)`, sent as the `endmode` intent. The older `toend` and
 `nolimit` intents still work (the tests use them).
 
-## Export / import
+### My defaults
+
+`DuelDefaults.java` keeps a player's saved settings in `~/.three-in-a-row/duel-defaults.txt` (plain text, one
+`[name]` block per default; the system property `threeinarow.defaults` points it elsewhere, which the tests use).
+Per-player settings are stored as **my** (the player who made the default) and **opp** (their opponent), never
+host/guest; `Preset.toSettings(me)` maps them onto the seat the owner is in, and "symbols" is stored as
+drawn / me X / me O. The screens (`DuelScreen`: `buildDefaults`, `buildDefaultEditor`) open from the start screen or
+the lobby; from a lobby each default has "Use in this lobby", which sends one `LOAD` intent with every setting.
+The host applies it all-or-nothing (`Match.load`) and always resets both agreements, even if nothing changed.
+
 
 All screens use the same text format (`Exports.java`). Positions are written **as shown** (after any symbol
 display swap), with the side to move as shown; import swaps X and O underneath if the parity disagrees. Puzzle
@@ -127,8 +148,10 @@ javac -cp out -d out tests/*.java
 solver/solve 4 4 - wins=/tmp/w44.bin                         # compact 4x4 file used by GuiTest
 xvfb-run -a java -cp out GuiTest /tmp/w44.bin                 # on Linux; on a Mac, just: java -cp out GuiTest ...
 java -cp out ExportTest
-java -cp out DuelCheck solved_5x5_6_wins.bin
-java -cp out OptCheck solved_5x5_6_wins.bin
+java -cp out DuelCheck solved_5x5_6_wins4.bin
+java -cp out OptCheck solved_5x5_6_wins4.bin
+java -cp out Compact44Check /tmp/w44.bin                     # compact reader vs the 4x4 table, every position
+xvfb-run -a java -cp out DefaultsCheck                     # on a Mac: java -cp out DefaultsCheck
 ```
 
 - `GuiTest`: builds the real screens off-screen and drives them: puzzles of every length solved with best moves,
@@ -137,8 +160,16 @@ java -cp out OptCheck solved_5x5_6_wins.bin
   screenshots in /tmp/gt.
 - `ExportTest`: export -> import round trips for puzzles (incl. swapped display), Analyzer trees, 4x4 games; bad
   files are refused.
+- `Compact44Check`: the compact reader (`Rules.Five`) on a 4x4 file from `solve.c` agrees with the 4x4 table on all
+  900,900 positions (works for `min=3` and `min=4` files).
+- `FiveCompare old.bin new.bin`: two 5x5 compact files give the same value for every position (used to check the
+  `min=4` file against the old `min=3` one; about 2 minutes, needs `-Xmx2g`).
 - `DuelCheck`: duel referee with mixed 4x4/5x5 lists (every length, puzzle validity, state encoding, missing 5x5
   file).
+- `DefaultsCheck`: My defaults: the file round trip; loading from the host's and the guest's seat (your/opponent
+  settings land on the right player, symbols too); agreement reset; a bad default changes nothing; the screens
+  (make, duplicate name refused, points checked, Use in this lobby, save the lobby's settings, delete). Uses a
+  temporary defaults file, never your real one. Screenshots in /tmp/gt.
 - `OptCheck`: bonus time/increment, no move limit, played to the end, rematch "still on the end screen" tracking
   (shown as highlighted notices on both screens, not sounds).
 

@@ -16,14 +16,19 @@
  *   d + 2   decided in d plies with best play: d odd = the side to move wins, d even = it loses (d = 0: already lost)
  * Plus one byte per position while solving: how many different positions its moves lead to that aren't decided yet.
  *
- * Usage: solve N P out.bin           (writes the value table)
- *        solve N P out.bin check.txt (4x4 only: also compares with a table exported from the Java game)
+ * Usage: solve N P out.bin|- [wins=FILE] [min=3|4] [checkderived] [check.txt]
+ *          out.bin       the full value table ("-": don't write it)
+ *          wins=FILE     also write the compact file the game reads: wins of `min` or more moves (default 4)
+ *          checkderived  work every position out the compact way and compare with the full table
+ *          check.txt     (4x4 only) compare with a table exported from the Java game
+ *        solve verify N P table.bin
  */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
 #include <string.h>
 #include <time.h>
+#include <zlib.h>
 #ifdef _OPENMP
 #include <omp.h>
 #endif
@@ -200,14 +205,17 @@ static void setup(void) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------
-// The compact format: only wins of MIN_STORED or more moves are stored. Everything else is worked out:
+// The compact format: only wins of MIN_STORED or more moves are stored (4 by default; `min=3` stores 3 too).
+// Everything else is worked out:
 //   win in 1   some move makes three in a row
 //   win in 2   some move leaves the opponent lost in 2 plies: they can't win at once, have a move, and every move
 //              they have lets us make three in a row
+//   win in 3   (when not stored) some move leaves the opponent lost in at most 4 plies: they can't win at once,
+//              have a move, and every move they have lets us win in 1 or 2
 //   loss       every move leads to a position the opponent wins (the longest of those, plus one)
 //   draw       anything else (including: the side to move has no legal move)
 // ---------------------------------------------------------------------------------------------------------------
-#define MIN_STORED 3
+static int MIN_STORED = 4;
 
 /** Can the side with pieces me (opponent op) make three in a row with one move? */
 static inline int win1(uint32_t me, uint32_t op) {
@@ -257,6 +265,35 @@ static int win2(uint32_t me, uint32_t op) {
     }
     return 0;
 }
+/** The side to move (me) loses in at most 4 plies: every move lets the opponent win in 1 or 2 moves. */
+static int lost4(uint32_t me, uint32_t op) {
+    uint32_t occ = me | op;
+    if (win1(me, op) || !hasMove(me, occ)) return 0;
+    uint32_t mm = me;
+    while (mm) {
+        int s = __builtin_ctz(mm); mm &= mm - 1;
+        uint32_t free = ADJ[s] & ~occ;
+        while (free) {
+            int t = __builtin_ctz(free); free &= free - 1;
+            uint32_t m2 = (me & ~(1u << s)) | (1u << t);
+            if (hasLine(m2)) return 0;
+            if (!win1(op, m2) && !win2(op, m2)) return 0;
+        }
+    }
+    return 1;
+}
+static int win3(uint32_t me, uint32_t op) {
+    uint32_t occ = me | op, mm = me;
+    while (mm) {
+        int s = __builtin_ctz(mm); mm &= mm - 1;
+        uint32_t free = ADJ[s] & ~occ;
+        while (free) {
+            int t = __builtin_ctz(free); free &= free - 1;
+            if (lost4(op, (me & ~(1u << s)) | (1u << t))) return 1;
+        }
+    }
+    return 0;
+}
 /** Length (in moves) of a stored win, or 0. Here read from the full table; the game reads its lists instead. */
 static int storedLen(uint32_t x, uint32_t o) {
     int c = val[indexOf(x, o)], d = c - 2;
@@ -268,6 +305,7 @@ static int winDist(uint32_t me, uint32_t op, int meIsX) {
     int s = meIsX ? storedLen(me, op) : storedLen(op, me);
     if (s) return 2 * s - 1;
     if (win2(me, op)) return 3;
+    if (MIN_STORED > 3 && win3(me, op)) return 5;
     return 0;
 }
 /** The stored byte, worked out the compact way. */
@@ -294,27 +332,43 @@ static int derived(uint32_t x, uint32_t o) {
     }
     return worst + 1 + 2;
 }
-static void putVar(FILE *f, uint64_t v) {
-    while (v >= 0x80) { fputc((int) (v & 0x7f) | 0x80, f); v >>= 7; }
-    fputc((int) v, f);
+// The file body is built in memory and written deflated (zlib), after an uncompressed 20-byte header.
+static uint8_t *body; static size_t bodyLen, bodyCap;
+static void put(const void *p, size_t n) {
+    if (bodyLen + n > bodyCap) { bodyCap = (bodyCap + n) * 2; body = realloc(body, bodyCap); if (!body) { perror("realloc"); exit(1); } }
+    memcpy(body + bodyLen, p, n); bodyLen += n;
 }
-/** Writes the compact file: header, how many wins of each length, then the sorted indices of stored wins. */
+static void putVar(uint64_t v) {
+    uint8_t b;
+    while (v >= 0x80) { b = (uint8_t) ((v & 0x7f) | 0x80); put(&b, 1); v >>= 7; }
+    b = (uint8_t) v; put(&b, 1);
+}
+/**
+ * Writes the compact file: header ("TWW2", N, P, MIN_STORED, maxLen), then deflated: how many wins of each length,
+ * then for each stored length its count and its sorted indices (first index, then differences, as varints).
+ */
 static void writeWins(const char *path, int maxLen) {
     FILE *f = fopen(path, "wb");
     if (!f) { perror(path); exit(1); }
     uint64_t counts[64] = {0};
     for (uint64_t i = 0; i < NIDX; i++) { int c = val[i], d = c - 2; if (c >= 2 && (d & 1)) counts[(d + 1) / 2]++; }
-    uint32_t hdr[5] = {0x31575754u /* "TWW1" */, (uint32_t) N, (uint32_t) P, MIN_STORED, (uint32_t) maxLen};
+    uint32_t hdr[5] = {0x32575754u /* "TWW2" */, (uint32_t) N, (uint32_t) P, (uint32_t) MIN_STORED, (uint32_t) maxLen};
     fwrite(hdr, sizeof hdr, 1, f);
-    fwrite(counts, sizeof(uint64_t), (size_t) maxLen + 1, f);
+    bodyLen = 0;
+    put(counts, sizeof(uint64_t) * ((size_t) maxLen + 1));
     for (int n = MIN_STORED; n <= maxLen; n++) {
-        fwrite(&counts[n], sizeof(uint64_t), 1, f);
+        put(&counts[n], sizeof(uint64_t));
         uint64_t prev = 0, k = 0;
         for (uint64_t i = 0; i < NIDX; i++) {
             int c = val[i], d = c - 2;
-            if (c >= 2 && (d & 1) && (d + 1) / 2 == n) { putVar(f, k == 0 ? i : i - prev); prev = i; k++; }
+            if (c >= 2 && (d & 1) && (d + 1) / 2 == n) { putVar(k == 0 ? i : i - prev); prev = i; k++; }
         }
     }
+    uLongf zl = compressBound(bodyLen);
+    uint8_t *z = malloc(zl);
+    if (!z || compress2(z, &zl, body, bodyLen, 9) != Z_OK) { fprintf(stderr, "compress failed\n"); exit(1); }
+    fwrite(z, 1, zl, f);
+    free(z);
     long size = ftell(f);
     fclose(f);
     printf("wrote %s (%ld bytes): wins of %d+ moves stored, shorter ones worked out\n", path, size, MIN_STORED);
@@ -370,7 +424,7 @@ static int verify(const char *file) {
 
 int main(int argc, char **argv) {
     if (argc >= 5 && strcmp(argv[1], "verify") == 0) { N = atoi(argv[2]); P = atoi(argv[3]); setup(); return verify(argv[4]); }
-    if (argc < 4) { fprintf(stderr, "usage: solve N P out.bin [check.txt]   or   solve verify N P table.bin\n"); return 1; }
+    if (argc < 4) { fprintf(stderr, "usage: solve N P out.bin|- [wins=FILE] [min=3|4] [checkderived] [check.txt]   or   solve verify N P table.bin\n"); return 1; }
     N = atoi(argv[1]); P = atoi(argv[2]);
     if (N < 3 || N > 5 || P < 1 || 2 * P > N * N) { fprintf(stderr, "need 3 <= N <= 5 and 2P <= N*N\n"); return 1; }
     double t0 = now();
@@ -462,6 +516,10 @@ int main(int argc, char **argv) {
     for (int a = 4; a < argc; a++) {
         if (strncmp(argv[a], "wins=", 5) == 0) winsPath = argv[a] + 5;
         else if (strcmp(argv[a], "checkderived") == 0) checkDerived = 1;
+        else if (strncmp(argv[a], "min=", 4) == 0) {
+            MIN_STORED = atoi(argv[a] + 4);
+            if (MIN_STORED < 3 || MIN_STORED > 4) { fprintf(stderr, "min must be 3 or 4\n"); return 1; }
+        }
         else checkPath = argv[a];
     }
     if (winsPath) writeWins(winsPath, maxD / 2 + 1);

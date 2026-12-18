@@ -92,10 +92,11 @@ public class ExportTest {
         ui(() -> pl.importDoc(Exports.parse(gtext)));
         check(pl.history.equals(hist) && pl.index == idx, "4x4 game: every move and the position on screen come back (" + (hist.size() - 1) + " moves, on move " + idx + ")");
         // Import routing from a duel-style minigame text
-        String mini = Exports.header("duel minigame", 5) + "Players: A (host) and B\n" + "Attacker: A (X), win in 2 moves\n"
-            + Exports.position(gui.five, gui.five.puzzle(3, 0), gui.five.turn(gui.five.puzzle(3, 0))) + "Saved: whole history\n";
+        long p3 = gui.five.puzzle(3, 0);                  // short 5x5 puzzles are sampled: take one and keep it
+        String mini = Exports.header("duel minigame", 5) + "Players: A (host) and B\n" + "Attacker: A (X), win in 3 moves\n"
+            + Exports.position(gui.five, p3, gui.five.turn(p3)) + "Saved: whole history\n";
         ui(() -> gui.openDoc(gui, Exports.parse(mini)));
-        check(gui.analyzer5Screen.root.board == gui.five.puzzle(3, 0) || gui.analyzer5Screen.root.board == gui.five.swapColors(gui.five.puzzle(3, 0)),
+        check(gui.analyzer5Screen.root.board == p3 || gui.analyzer5Screen.root.board == gui.five.swapColors(p3),
               "a duel minigame file opens in the 5x5 Analyzer");
         // Bad files
         for (String bad : new String[]{"hello", Exports.MAGIC + "\nType: puzzle\nBoard: 4x4\nPieces: X: A1 A2 A3 A4   O: B1 B2 B3\nTo move: X\n",

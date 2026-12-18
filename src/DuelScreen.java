@@ -89,6 +89,37 @@ public class DuelScreen extends JPanel {
     final JButton advancedButton = GameGUI.button("Advanced settings\u2026", this::openAdvanced);
     final JLabel advancedSummary = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
     final JLabel problemLabel = GameGUI.wrapLabel(GameGUI.BODY_FONT);
+    final JButton defaultsButton = GameGUI.button("My defaults\u2026", this::openDefaults);
+
+    // ---- "My defaults": saved settings on this device (from the start screen or a lobby) ----
+    List<DuelDefaults.Preset> presets = new ArrayList<>();
+    /** The card the defaults screens were opened from ("start", "lobby" or "advanced"); null while they're closed. */
+    String defaultsFrom;
+    /** The default editor is open. */
+    boolean editingDefault;
+    private int editIndex = -1;
+    private final Set<String> expandedDefaults = new java.util.HashSet<>();
+    private boolean defaultsBuiltForLobby;
+    final JPanel defaultsListPanel = new JPanel();
+    final JLabel defaultsNote = GameGUI.wrapLabel(GameGUI.BODY_FONT);
+    final JLabel defaultsLobbyTip = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
+    final JButton saveLobbyDefaultButton = GameGUI.button("Save this lobby's settings as a default\u2026", this::newDefaultFromLobby);
+    final JButton defaultsBackButton = GameGUI.button("Back", this::closeDefaults);
+    // the editor
+    final JLabel edTitle = new JLabel();
+    final JTextField edName = new JTextField(24);
+    final JSpinner edMyBase = new JSpinner(new SpinnerNumberModel(30, 1, 3600, 5)), edMyInc = new JSpinner(new SpinnerNumberModel(0, 0, 600, 1));
+    final JSpinner edOppBase = new JSpinner(new SpinnerNumberModel(30, 1, 3600, 5)), edOppInc = new JSpinner(new SpinnerNumberModel(0, 0, 600, 1));
+    final JSpinner edMyPen = new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_PENALTY, 1)), edOppPen = new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_PENALTY, 1));
+    final JTextField edList = new JTextField(20), edPoints = new JTextField(20);
+    final JComboBox<String> edGap = new JComboBox<>(Duel.GAP_NAMES);
+    final JSpinner edGapSec = new JSpinner(new SpinnerNumberModel(3, 0, Duel.MAX_GAP_SEC, 1));
+    final JComboBox<String> edEnd = new JComboBox<>(END_NAMES);
+    final JComboBox<String> edLook = new JComboBox<>(DuelDefaults.LOOK_TEXT);
+    final JSpinner edAtkBonus = new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5)), edAtkInc = new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_INC, 1));
+    final JSpinner edDefBonus = new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5)), edDefInc = new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_INC, 1));
+    final JCheckBox edEngine = new JCheckBox("The defender can see the engine");
+    final JLabel edProblem = GameGUI.wrapLabel(GameGUI.BODY_FONT);
 
     // ---- advanced settings card (same agreement rules; shown instead of the lobby while open) ----
     private boolean showingAdvanced;
@@ -190,6 +221,8 @@ public class DuelScreen extends JPanel {
         cardPanel.add(buildLobby(), "lobby");
         cardPanel.add(buildAdvanced(), "advanced");
         cardPanel.add(buildPlay(), "play");
+        cardPanel.add(buildDefaults(), "defaults");
+        cardPanel.add(buildDefaultEditor(), "defaultEdit");
         add(cardPanel, BorderLayout.CENTER);
         cards.show(cardPanel, "start");
 
@@ -207,7 +240,7 @@ public class DuelScreen extends JPanel {
         JPanel box = new JPanel();
         box.setOpaque(false);
         box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        box.setPreferredSize(new Dimension(560, 560));
+        box.setPreferredSize(new Dimension(560, 640));
 
         JLabel rules = new JLabel("<html><div style='width:420px'>Two players on two devices take turns attacking and "
                 + "defending puzzles. The attacker gets the winning side and must win within the puzzle's number of moves; "
@@ -237,6 +270,14 @@ public class DuelScreen extends JPanel {
         robotTip.setForeground(MUTED);
         robotRow.add(robotTip);
         add(box, robotRow);
+
+        add(box, heading("My defaults"));
+        JPanel defRow = row();
+        defRow.add(GameGUI.button("My defaults\u2026", this::openDefaults));
+        JLabel defTip = new JLabel("Saved settings you can load in a lobby with one click.");
+        defTip.setForeground(MUTED);
+        defRow.add(defTip);
+        add(box, defRow);
 
         add(box, heading("Join a game"));
         JLabel foundTip = new JLabel("Games on your network:");
@@ -339,11 +380,14 @@ public class DuelScreen extends JPanel {
         problemLabel.setForeground(BAD);
         JPanel advRow = row();
         advRow.add(advancedButton);
-        JLabel advTip = new JLabel("Penalties, between minigames, points, how puzzles end, the engine");
+        advRow.add(defaultsButton);
+        JLabel advTip = new JLabel("<html><div style='width:480px'>Advanced: penalties, between minigames, points, how "
+                + "puzzles end, the engine. My defaults: load your saved settings, or save these.</div></html>");
+        advTip.setFont(GameGUI.SMALL_FONT);
         advTip.setForeground(MUTED);
-        advRow.add(advTip);
         add(box, Box.createVerticalStrut(4));
         add(box, advRow);
+        add(box, advTip);
         add(box, advancedSummary);
         advancedSummary.setForeground(MUTED);
 
@@ -692,6 +736,438 @@ public class DuelScreen extends JPanel {
     }
 
     // =====================================================================
+    // My defaults: the player's own saved settings, on this device
+    // =====================================================================
+
+    /** In a lobby right now (so a default can be used). */
+    boolean inLobby() {
+        return role != Role.NONE && st != null && Duel.LOBBY.equals(st.phase);
+    }
+
+    private JPanel buildDefaults() {
+        JPanel outer = new JPanel(new GridBagLayout());
+        outer.setBackground(BG);
+        JPanel box = new JPanel();
+        box.setOpaque(false);
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+        box.setPreferredSize(new Dimension(640, 700));
+
+        add(box, heading("My defaults"));
+        JLabel tip = new JLabel("<html><div style='width:490px'>Settings you save here stay on this device. \"You\" is you and "
+                + "\"opponent\" is whoever you play, whether you host or join.</div></html>");
+        tip.setFont(GameGUI.BODY_FONT);
+        tip.setForeground(MUTED);
+        add(box, tip);
+        defaultsLobbyTip.setForeground(MUTED);
+        add(box, defaultsLobbyTip);
+
+        JPanel buttons = row();
+        buttons.add(GameGUI.button("New default\u2026", this::newDefault));
+        buttons.add(saveLobbyDefaultButton);
+        buttons.add(defaultsBackButton);
+        add(box, buttons);
+        defaultsNote.setForeground(MUTED);
+        add(box, defaultsNote);
+
+        defaultsListPanel.setLayout(new BoxLayout(defaultsListPanel, BoxLayout.Y_AXIS));
+        defaultsListPanel.setOpaque(false);
+        JPanel holder = new TrackWidthPanel();            // keeps the boxes at the top, as wide as the view
+        holder.setOpaque(false);
+        holder.add(defaultsListPanel, BorderLayout.NORTH);
+        JScrollPane scroll = new JScrollPane(holder, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_NEVER);
+        scroll.setBorder(BorderFactory.createEmptyBorder());
+        scroll.getViewport().setBackground(BG);
+        scroll.getVerticalScrollBar().setUnitIncrement(16);
+        scroll.setPreferredSize(new Dimension(620, 520));
+        scroll.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        scroll.setAlignmentX(LEFT_ALIGNMENT);
+        box.add(scroll);
+        outer.add(box);
+        return outer;
+    }
+
+    /** A panel that a scroll pane keeps as wide as its view (so only vertical scrolling). */
+    static class TrackWidthPanel extends JPanel implements Scrollable {
+        TrackWidthPanel() {
+            super(new BorderLayout());
+        }
+
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        public int getScrollableUnitIncrement(Rectangle r, int o, int d) {
+            return 16;
+        }
+
+        public int getScrollableBlockIncrement(Rectangle r, int o, int d) {
+            return Math.max(16, r.height - 32);
+        }
+
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        public boolean getScrollableTracksViewportHeight() {
+            return false;
+        }
+    }
+
+    /** One default: its name big and bold in a box, a button to list its settings, and Edit / Delete (/ Use). */
+    private JPanel defaultBox(int index) {
+        DuelDefaults.Preset p = presets.get(index);
+        JPanel card = new JPanel();
+        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+        card.setBackground(Color.WHITE);
+        card.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(new Color(200, 200, 200), 1),
+                new EmptyBorder(10, 14, 10, 14)));
+        card.setAlignmentX(LEFT_ALIGNMENT);
+
+        JLabel name = new JLabel(p.name);
+        name.setFont(new Font("SansSerif", Font.BOLD, 26));
+        name.setAlignmentX(LEFT_ALIGNMENT);
+        card.add(name);
+        card.add(Box.createVerticalStrut(6));
+
+        boolean open = expandedDefaults.contains(p.name);
+        JLabel details = new JLabel(detailsHtml(p));
+        details.setFont(GameGUI.BODY_FONT);
+        details.setAlignmentX(LEFT_ALIGNMENT);
+        details.setVisible(open);
+
+        JPanel buttons = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+        buttons.setOpaque(false);
+        buttons.setAlignmentX(LEFT_ALIGNMENT);
+        if (inLobby()) {
+            JButton use = GameGUI.button("Use in this lobby", () -> useDefault(index));
+            use.setFont(GameGUI.BOLD_FONT);
+            buttons.add(use);
+        }
+        JButton show = new JButton(open ? "Hide settings" : "Show all settings");
+        show.setFocusPainted(false);
+        show.addActionListener(e -> {
+            boolean now = !details.isVisible();
+            details.setVisible(now);
+            show.setText(now ? "Hide settings" : "Show all settings");
+            if (now) expandedDefaults.add(p.name);
+            else expandedDefaults.remove(p.name);
+            defaultsListPanel.revalidate();
+            defaultsListPanel.repaint();
+        });
+        buttons.add(show);
+        buttons.add(GameGUI.button("Edit\u2026", () -> editDefault(index)));
+        buttons.add(GameGUI.button("Delete", () -> deleteDefault(index, true)));
+        card.add(buttons);
+        card.add(Box.createVerticalStrut(4));
+        card.add(details);
+        card.setMaximumSize(new Dimension(Integer.MAX_VALUE, Integer.MAX_VALUE));
+        return card;
+    }
+
+    static String detailsHtml(DuelDefaults.Preset p) {
+        StringBuilder sb = new StringBuilder("<html><div style='width:470px'><ul style='margin-left:16px'>");
+        for (String line : p.describe()) {
+            sb.append("<li>").append(line.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")).append("</li>");
+        }
+        return sb.append("</ul></div></html>").toString();
+    }
+
+    void rebuildDefaults() {
+        defaultsBuiltForLobby = inLobby();
+        defaultsListPanel.removeAll();
+        if (presets.isEmpty()) {
+            JLabel none = new JLabel("No defaults yet. Press \"New default\" to make one.");
+            none.setForeground(MUTED);
+            none.setAlignmentX(LEFT_ALIGNMENT);
+            defaultsListPanel.add(none);
+        }
+        for (int i = 0; i < presets.size(); i++) {
+            defaultsListPanel.add(defaultBox(i));
+            defaultsListPanel.add(Box.createVerticalStrut(10));
+        }
+        saveLobbyDefaultButton.setVisible(inLobby());
+        defaultsLobbyTip.setText(inLobby()
+                ? "Using a default changes this lobby's settings to it, and both players have to agree again."
+                : "To use a default, open this screen from a lobby (the \"My defaults\" button next to Advanced settings).");
+        defaultsBackButton.setText(inLobby() ? "Back to the lobby" : "Back");
+        defaultsListPanel.revalidate();
+        defaultsListPanel.repaint();
+    }
+
+    void openDefaults() {
+        if (defaultsFrom == null) {
+            defaultsFrom = inLobby() ? (showingAdvanced ? "advanced" : "lobby") : "start";
+        }
+        editingDefault = false;
+        presets = DuelDefaults.load();
+        defaultsNote.setText(" ");
+        rebuildDefaults();
+        cards.show(cardPanel, "defaults");
+    }
+
+    void closeDefaults() {
+        defaultsFrom = null;
+        editingDefault = false;
+        if (inLobby()) cards.show(cardPanel, showingAdvanced ? "advanced" : "lobby");
+        else if (st != null && role != Role.NONE) cards.show(cardPanel, "play");
+        else cards.show(cardPanel, "start");
+    }
+
+    /** Sets this lobby's settings to a default (the host checks every value; agreement starts over). */
+    void useDefault(int index) {
+        if (!inLobby() || index < 0 || index >= presets.size()) return;
+        DuelDefaults.Preset p = presets.get(index);
+        intent("LOAD", Duel.cleanLabel(p.name), p.toWire(me));
+        showingAdvanced = false;
+        closeDefaults();
+    }
+
+    void deleteDefault(int index, boolean ask) {
+        if (index < 0 || index >= presets.size()) return;
+        String name = presets.get(index).name;
+        if (ask && JOptionPane.showConfirmDialog(this, "Delete the default \"" + name + "\"?", "Delete default",
+                JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) return;
+        List<DuelDefaults.Preset> next = new ArrayList<>(presets);
+        next.remove(index);
+        if (saveDefaults(next)) {
+            expandedDefaults.remove(name);
+            defaultsNote.setText("Deleted \"" + name + "\".");
+        }
+        rebuildDefaults();
+    }
+
+    private boolean saveDefaults(List<DuelDefaults.Preset> list) {
+        try {
+            DuelDefaults.save(list);
+            presets = list;
+            return true;
+        } catch (IOException e) {
+            defaultsNote.setText("Couldn't save to " + DuelDefaults.file() + ": " + e.getMessage());
+            return false;
+        }
+    }
+
+    private JPanel buildDefaultEditor() {
+        JPanel outer = new JPanel(new GridBagLayout());
+        outer.setBackground(BG);
+        JPanel box = new JPanel();
+        box.setOpaque(false);
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+        box.setPreferredSize(new Dimension(640, 720));
+
+        edTitle.setFont(GameGUI.BOLD_FONT);
+        edTitle.setForeground(ACCENT);
+        edTitle.setBorder(new EmptyBorder(12, 0, 2, 0));
+        add(box, edTitle);
+        JPanel nameRow = row();
+        nameRow.add(new JLabel("Name:"));
+        edName.setFont(GameGUI.BOLD_FONT);
+        nameRow.add(edName);
+        add(box, nameRow);
+
+        add(box, heading("Time"));
+        add(box, timeRow("Your time:", edMyBase, edMyInc));
+        add(box, timeRow("Opponent's time:", edOppBase, edOppInc));
+
+        add(box, heading("Puzzles"));
+        JPanel listRow = row();
+        listRow.add(fixed(new JLabel("Puzzle lengths (# = 5x5):"), 190));
+        edList.setToolTipText("Moves to win, separated by commas. Put # before a number for a 5x5 puzzle, e.g. 1, 2, #2, #3.");
+        listRow.add(edList);
+        add(box, listRow);
+        JPanel pointsRow = row();
+        pointsRow.add(fixed(new JLabel("Points for each length:"), 190));
+        edPoints.setToolTipText("One number per entry of the length list, separated by commas. Empty = 1 point each.");
+        pointsRow.add(edPoints);
+        add(box, pointsRow);
+        add(box, penRow("Your penalty:", edMyPen, "moves on every puzzle you attack"));
+        add(box, penRow("Opponent's penalty:", edOppPen, "moves on every puzzle they attack"));
+
+        add(box, heading("How minigames go"));
+        JPanel gapRow = row();
+        gapRow.add(new JLabel("Between minigames:"));
+        gapRow.add(edGap);
+        gapRow.add(new JLabel("then"));
+        ((JSpinner.DefaultEditor) edGapSec.getEditor()).getTextField().setColumns(3);
+        gapRow.add(edGapSec);
+        gapRow.add(new JLabel("s timer"));
+        add(box, gapRow);
+        JPanel endRow = row();
+        endRow.add(new JLabel("A minigame ends:"));
+        endRow.add(edEnd);
+        add(box, endRow);
+        JPanel lookRow = row();
+        lookRow.add(new JLabel("Symbols:"));
+        lookRow.add(edLook);
+        add(box, lookRow);
+        add(box, bonusRow("Attacker bonus:", edAtkBonus, edAtkInc));
+        add(box, bonusRow("Defender bonus:", edDefBonus, edDefInc));
+        edEngine.setOpaque(false);
+        add(box, edEngine);
+
+        edProblem.setForeground(BAD);
+        add(box, edProblem);
+        JPanel buttons = row();
+        JButton save = GameGUI.button("Save default", this::saveEditedDefault);
+        save.setFont(GameGUI.BOLD_FONT);
+        buttons.add(save);
+        buttons.add(GameGUI.button("Cancel", this::cancelEditDefault));
+        add(box, Box.createVerticalStrut(6));
+        add(box, buttons);
+        outer.add(box);
+        return outer;
+    }
+
+    private static JComponent fixed(JComponent c, int w) {
+        c.setPreferredSize(new Dimension(w, 22));
+        return c;
+    }
+
+    private static JPanel timeRow(String label, JSpinner base, JSpinner inc) {
+        JPanel r = row();
+        r.add(fixed(new JLabel(label), 130));
+        ((JSpinner.DefaultEditor) base.getEditor()).getTextField().setColumns(4);
+        ((JSpinner.DefaultEditor) inc.getEditor()).getTextField().setColumns(3);
+        r.add(base);
+        r.add(new JLabel("seconds  +"));
+        r.add(inc);
+        r.add(new JLabel("per move"));
+        return r;
+    }
+
+    private static JPanel penRow(String label, JSpinner spin, String after) {
+        JPanel r = row();
+        r.add(fixed(new JLabel(label), 130));
+        r.add(new JLabel("+"));
+        ((JSpinner.DefaultEditor) spin.getEditor()).getTextField().setColumns(3);
+        r.add(spin);
+        r.add(new JLabel(after));
+        return r;
+    }
+
+    private static JPanel bonusRow(String label, JSpinner sec, JSpinner inc) {
+        JPanel r = row();
+        r.add(fixed(new JLabel(label), 130));
+        r.add(new JLabel("+"));
+        ((JSpinner.DefaultEditor) sec.getEditor()).getTextField().setColumns(3);
+        ((JSpinner.DefaultEditor) inc.getEditor()).getTextField().setColumns(3);
+        r.add(sec);
+        r.add(new JLabel("seconds per puzzle  +"));
+        r.add(inc);
+        r.add(new JLabel("per move"));
+        return r;
+    }
+
+    void newDefault() {
+        openEditor(-1, new DuelDefaults.Preset(), "New default");
+    }
+
+    /** A new default holding this lobby's current settings (seen from this player's seat). */
+    void newDefaultFromLobby() {
+        if (!inLobby()) return;
+        openEditor(-1, DuelDefaults.Preset.fromState(st, me), "New default from this lobby's settings");
+    }
+
+    void editDefault(int index) {
+        if (index < 0 || index >= presets.size()) return;
+        openEditor(index, presets.get(index), "Edit default");
+    }
+
+    private void openEditor(int index, DuelDefaults.Preset p, String title) {
+        editIndex = index;
+        editingDefault = true;
+        edTitle.setText(title);
+        edName.setText(p.name);
+        edMyBase.setValue(p.myBase);
+        edMyInc.setValue(p.myInc);
+        edOppBase.setValue(p.oppBase);
+        edOppInc.setValue(p.oppInc);
+        edMyPen.setValue(p.myPen);
+        edOppPen.setValue(p.oppPen);
+        edList.setText(p.list);
+        edPoints.setText(p.points);
+        edGap.setSelectedIndex(DuelDefaults.clamp(p.gapMode, 0, Duel.GAP_NAMES.length - 1));
+        edGapSec.setValue(p.gapSec);
+        edEnd.setSelectedIndex(DuelDefaults.clamp(p.endMode, 0, 3));
+        edLook.setSelectedIndex(DuelDefaults.clamp(p.look, 0, 2));
+        edAtkBonus.setValue(p.atkBonus);
+        edAtkInc.setValue(p.atkInc);
+        edDefBonus.setValue(p.defBonus);
+        edDefInc.setValue(p.defInc);
+        edEngine.setSelected(p.engine);
+        edProblem.setText(" ");
+        cards.show(cardPanel, "defaultEdit");
+    }
+
+    /** What the editor holds now. */
+    DuelDefaults.Preset editedPreset() {
+        commitSpinners(edMyBase, edMyInc, edOppBase, edOppInc, edMyPen, edOppPen, edGapSec, edAtkBonus, edAtkInc, edDefBonus, edDefInc);
+        DuelDefaults.Preset p = new DuelDefaults.Preset();
+        p.name = edName.getText().replaceAll("[\\t\\r\\n\\[\\]]", " ").trim();
+        if (p.name.length() > 40) p.name = p.name.substring(0, 40).trim();
+        p.myBase = (Integer) edMyBase.getValue();
+        p.myInc = (Integer) edMyInc.getValue();
+        p.oppBase = (Integer) edOppBase.getValue();
+        p.oppInc = (Integer) edOppInc.getValue();
+        p.myPen = (Integer) edMyPen.getValue();
+        p.oppPen = (Integer) edOppPen.getValue();
+        p.list = edList.getText().trim();
+        p.points = edPoints.getText().trim();
+        p.gapMode = edGap.getSelectedIndex();
+        p.gapSec = (Integer) edGapSec.getValue();
+        p.endMode = edEnd.getSelectedIndex();
+        p.look = edLook.getSelectedIndex();
+        p.atkBonus = (Integer) edAtkBonus.getValue();
+        p.atkInc = (Integer) edAtkInc.getValue();
+        p.defBonus = (Integer) edDefBonus.getValue();
+        p.defInc = (Integer) edDefInc.getValue();
+        p.engine = edEngine.isSelected();
+        return p;
+    }
+
+    private static void commitSpinners(JSpinner... spins) {
+        for (JSpinner sp : spins) {
+            try {
+                sp.commitEdit();
+            } catch (java.text.ParseException ignored) {
+                // an unreadable number keeps the last good value
+            }
+        }
+    }
+
+    void saveEditedDefault() {
+        DuelDefaults.Preset p = editedPreset();
+        String problem = p.problem();
+        for (int i = 0; problem == null && i < presets.size(); i++) {
+            if (i != editIndex && presets.get(i).name.equalsIgnoreCase(p.name)) problem = "You already have a default called \"" + presets.get(i).name + "\".";
+        }
+        if (problem != null) {
+            edProblem.setText(problem);
+            return;
+        }
+        List<DuelDefaults.Preset> next = new ArrayList<>(presets);
+        String oldName = editIndex >= 0 ? next.get(editIndex).name : null;
+        if (editIndex >= 0) next.set(editIndex, p);
+        else next.add(p);
+        if (!saveDefaults(next)) {
+            edProblem.setText(defaultsNote.getText());
+            return;
+        }
+        if (oldName != null && expandedDefaults.remove(oldName)) expandedDefaults.add(p.name);
+        editingDefault = false;
+        defaultsNote.setText("Saved \"" + p.name + "\".");
+        rebuildDefaults();
+        cards.show(cardPanel, "defaults");
+    }
+
+    void cancelEditDefault() {
+        editingDefault = false;
+        rebuildDefaults();
+        cards.show(cardPanel, "defaults");
+    }
+
+    // =====================================================================
     // Hosting and joining
     // =====================================================================
 
@@ -991,7 +1467,13 @@ public class DuelScreen extends JPanel {
         shownCenter = "";
         if (analysis != null) analysis.close();
         startStatus.setText(message);
-        cards.show(cardPanel, "start");
+        if (defaultsFrom != null) {                       // stay on the defaults screens; they now go back to the start
+            defaultsFrom = "start";
+            rebuildDefaults();
+            defaultsNote.setText(message);
+        } else {
+            cards.show(cardPanel, "start");
+        }
         refreshFound();
     }
 
@@ -1289,9 +1771,12 @@ public class DuelScreen extends JPanel {
         stAt = System.currentTimeMillis();
         if (Duel.LOBBY.equals(s.phase)) {
             showLobby();
-            cards.show(cardPanel, showingAdvanced ? "advanced" : "lobby");
+            if (defaultsFrom == null) cards.show(cardPanel, showingAdvanced ? "advanced" : "lobby");
+            else if (defaultsBuiltForLobby != inLobby()) rebuildDefaults();
         } else {
             showingAdvanced = false;                      // after the match, the lobby opens on the main settings
+            defaultsFrom = null;                          // the match started: the defaults screens close
+            editingDefault = false;
             showPlay();
             cards.show(cardPanel, "play");
         }

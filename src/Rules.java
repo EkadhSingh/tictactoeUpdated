@@ -353,21 +353,25 @@ abstract class Rules {
     // =====================================================================
 
     /**
-     * The 5x5 game from solved_5x5_6_wins.bin, written by solver/solve.c. Only wins of 3 or more moves are stored
-     * (about 1.9 million positions, as sorted lists per length, a few MB); everything else is worked out:
+     * The 5x5 game from solved_5x5_6_wins4.bin, written by solver/solve.c. Only wins of 4 or more moves are stored
+     * (about 320,000 positions, as sorted lists per length, deflated: 0.5 MB); everything else is worked out:
      *   win in 1  some move makes three in a row
      *   win in 2  some move leaves the opponent lost in 2 plies: they can't win at once, they have a move, and every
      *             move they have lets us make three in a row
+     *   win in 3  some move leaves the opponent lost in at most 4 plies: they can't win at once, they have a move,
+     *             and every move they have lets us win in 1 or 2
      *   loss      every move leads to a position the opponent wins; the loss takes the longest of those, plus one
      *   draw      anything else (also: the side to move has no legal move)
-     * solve.c checked this against the full table for all 610 million positions.
+     * Checked against the full table (solve.c, all 610 million positions, with 3-move wins stored) and, for the
+     * worked-out 3-move wins, against the older file that stored them (tests/FiveCompare: 255 million positions).
+     * Files with 3-move wins stored (minStored 3) and uncompressed files ("TWW1") still load.
      *
      * Positions are stored once per symmetry class: index = (class of X's pieces) * C(19, 6) + (rank of O's pieces
      * among the free squares, in the class's standard orientation), exactly as in solve.c. A position here is a long:
      * bit (square - 1) for X's pieces, and the same bits shifted up by 25 for O's.
      */
     static final class Five extends Rules {
-        static final String FILE_NAME = "solved_5x5_6_wins.bin";
+        static final String FILE_NAME = "solved_5x5_6_wins4.bin";   // wins of 4+ moves stored
         private final int N, P, S, minLength;
         private final long MASK;
         private final long[][] bin = new long[33][33];
@@ -470,14 +474,17 @@ abstract class Rules {
                 lengths = new int[0];
                 return;
             }
-            try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file), 1 << 16))) {
+            try (DataInputStream raw = new DataInputStream(new BufferedInputStream(new FileInputStream(file), 1 << 16))) {
                 byte[] hdr = new byte[20];
-                in.readFully(hdr);
+                raw.readFully(hdr);
                 java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(hdr).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 int magic = bb.getInt(), hn = bb.getInt(), hp = bb.getInt();
                 minStored = bb.getInt();
                 maxLen = bb.getInt();
-                if (magic != 0x31575754 || hn != N || hp != P || minStored < 1 || maxLen < minStored || maxLen > 200) {
+                // "TWW1": the rest as is; "TWW2": the rest deflated (zlib)
+                DataInputStream in = magic == 0x32575754
+                        ? new DataInputStream(new BufferedInputStream(new java.util.zip.InflaterInputStream(raw), 1 << 16)) : raw;
+                if ((magic != 0x31575754 && magic != 0x32575754) || hn != N || hp != P || minStored < 1 || minStored > 4 || maxLen < minStored || maxLen > 200) {
                     throw new IOException(file + " isn't the solved " + N + "x" + N + " file (" + P + " pieces each) this program expects.");
                 }
                 counts = new long[maxLen + 1];
@@ -504,6 +511,7 @@ abstract class Rules {
                     lists[k] = l;
                     if (progress != null) progress.accept((double) (k - minStored + 1) / (maxLen - minStored + 1));
                 }
+                if (in != raw) in.close();
             }
             List<Integer> l = new ArrayList<>();
             for (int k = minLength; k <= maxLen; k++) if (counts[k] > 0) l.add(k);
@@ -732,6 +740,41 @@ abstract class Rules {
             return true;
         }
 
+        /** The side to move (me) loses in at most 4 plies: every move lets the opponent win in 1 or 2 moves. */
+        private boolean lost4(int me, int op) {
+            int occ = me | op;
+            if (win1(me, op) || !hasMove(me, occ)) return false;
+            int mm = me;
+            while (mm != 0) {
+                int s = Integer.numberOfTrailingZeros(mm);
+                mm &= mm - 1;
+                int free = adj[s] & ~occ;
+                while (free != 0) {
+                    int t = Integer.numberOfTrailingZeros(free);
+                    free &= free - 1;
+                    int m2 = (me & ~(1 << s)) | (1 << t);
+                    if (hasLine(m2) || !(win1(op, m2) || win2(op, m2))) return false;
+                }
+            }
+            return true;
+        }
+
+        /** Some move leaves the opponent lost in at most 4 plies (a win in 3 moves, if there's no win in 1 or 2). */
+        private boolean win3(int me, int op) {
+            int occ = me | op, mm = me;
+            while (mm != 0) {
+                int s = Integer.numberOfTrailingZeros(mm);
+                mm &= mm - 1;
+                int free = adj[s] & ~occ;
+                while (free != 0) {
+                    int t = Integer.numberOfTrailingZeros(free);
+                    free &= free - 1;
+                    if (lost4(op, (me & ~(1 << s)) | (1 << t))) return true;
+                }
+            }
+            return false;
+        }
+
         private boolean win2(int me, int op) {
             int occ = me | op, mm = me;
             while (mm != 0) {
@@ -760,7 +803,15 @@ abstract class Rules {
             int s = meIsX ? storedLen(me, op) : storedLen(op, me);
             if (s > 0) return 2 * s - 1;
             if (win2(me, op)) return 3;
+            if (minStored > 3 && win3(me, op)) return 5;   // wins in 3 moves aren't stored in files starting at 4
             return 0;
+        }
+
+        /** For tests: plies to win for the side to move (0 = not winning); the position must have no line. */
+        int winPliesForTest(long pos) {
+            boolean xm = turn(pos) == 0;
+            int x = xs(pos), o = os(pos);
+            return winDist(xm ? x : o, xm ? o : x, xm);
         }
 
         /** 0 draw, 1 not a real position, d + 2 = decided in d plies (odd: the side to move wins). As in solve.c. */
@@ -858,8 +909,9 @@ abstract class Rules {
         }
 
         /**
-         * A puzzle of this length. Stored lengths: the k-th of the list. Wins in 1 and 2 aren't stored: random
-         * positions are tried until one is (about 1 in 3 is a win in 1, about 1 in 50 a win in 2), so k is ignored.
+         * A puzzle of this length. Stored lengths: the k-th of the list. Shorter wins (1 and 2 moves, and 3 in the 5x5
+         * file) aren't stored: random positions are tried until one is (about 1 in 3 is a win in 1, about 1 in 50 a
+         * win in 2, about 1 in 400 a win in 3), so k is ignored.
          */
         @Override
         long puzzle(int length, long k) {
@@ -904,7 +956,8 @@ abstract class Rules {
                     else o |= 1 << sq[i];
                 }
                 long pos = (x & MASK) | ((long) o << S);
-                if ((side < 0 || turn(pos) == side) && lineStatus(pos) == 0 && code(pos) == want) return pos;
+                if ((side >= 0 && turn(pos) != side) || lineStatus(pos) != 0 || !hasMove(turn(pos) == 0 ? x : o, x | o)) continue;
+                if (winPliesForTest(pos) + 2 == want) return pos;   // the same as code(pos) == want, without working out losses
             }
             throw new IllegalStateException("No puzzle of length " + length + " found.");
         }

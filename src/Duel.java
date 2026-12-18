@@ -60,7 +60,7 @@ import java.util.function.Consumer;
  * State to the other device after every change. The other device only sends what its player does.
  */
 public class Duel {
-    public static final String PROTOCOL = "PUZZLEDUEL5";   // bumped whenever the messages change
+    public static final String PROTOCOL = "PUZZLEDUEL6";   // bumped whenever the messages change
     public static final int TCP_PORT = 47474;
     public static final int DISCOVERY_PORT = 47475;
     /** What happens between minigames (an agreed setting). Then an n-second timer runs (0 to MAX_GAP_SEC). */
@@ -421,6 +421,12 @@ public class Duel {
     }
 
     /** Names travel inside tab-separated messages, so keep them short and free of control characters. */
+    /** A default's name as sent in a LOAD message: one line, at most 40 characters. */
+    public static String cleanLabel(String name) {
+        String s = name == null ? "" : name.replaceAll("[\\t\\r\\n]", " ").trim();
+        return s.length() > 40 ? s.substring(0, 40) : s;
+    }
+
     public static String cleanName(String name) {
         String s = name == null ? "" : name.replaceAll("[\\t\\r\\n]", " ").trim();
         if (s.length() > 20) s = s.substring(0, 20);
@@ -581,6 +587,8 @@ public class Duel {
                     if (go) nextMinigame();
                     return null;
                 }
+                case "LOAD":
+                    return load(player, msg.length > 1 ? msg[1] : "", msg.length > 2 ? msg[2] : "");
                 case "LOBBY":
                     if (!OVER.equals(s.phase)) return "The match is still going.";
                     toLobby(s.names[player] + " wants a rematch: agree to the settings to start.");
@@ -602,6 +610,54 @@ public class Duel {
                     + s.penalty[0] + "/" + s.penalty[1] + "/" + s.gapMode + "/" + s.gapSec + "/" + s.list + "/" + s.points + "/"
                     + s.toEnd + "/" + s.defEngine + "/" + s.look + "/" + s.noLimit + "/" + s.atkBonus + "/" + s.atkInc + "/"
                     + s.defBonus + "/" + s.defInc;
+        }
+
+        /**
+         * A player's saved default, all at once: "key=value&key=value..." (values URL-encoded, keys as for SET, already
+         * turned into host/guest by the sender). All or nothing: if any value is refused, nothing changes. Loading
+         * always resets both players' agreement.
+         */
+        private String load(int player, String label, String pairs) {
+            if (!LOBBY.equals(s.phase)) return "Settings can only be changed before the match.";
+            State saved = State.decode(s.encode());
+            String err = null;
+            for (String kv : pairs.split("&")) {
+                if (kv.isEmpty()) continue;
+                int eq = kv.indexOf('=');
+                if (eq < 0) { err = "Bad default."; break; }
+                err = set(player, dec(kv.substring(0, eq)), dec(kv.substring(eq + 1)));
+                if (err != null) break;
+            }
+            if (err != null) {
+                copySettings(saved, s);
+                return "Couldn't load that default: " + err;
+            }
+            s.agreed[0] = s.agreed[1] = false;
+            String name = cleanLabel(label);
+            s.message = s.names[player] + " loaded their default" + (name.isEmpty() ? "" : " \"" + name + "\"") + ".";
+            return null;
+        }
+
+        private void copySettings(State a, State b) {
+            for (int p = 0; p < 2; p++) {
+                b.baseSec[p] = a.baseSec[p];
+                b.incSec[p] = a.incSec[p];
+                b.penalty[p] = a.penalty[p];
+                b.agreed[p] = a.agreed[p];
+            }
+            b.gapMode = a.gapMode;
+            b.gapSec = a.gapSec;
+            b.list = a.list;
+            b.points = a.points;
+            b.toEnd = a.toEnd;
+            b.noLimit = a.noLimit;
+            b.atkBonus = a.atkBonus;
+            b.atkInc = a.atkInc;
+            b.defBonus = a.defBonus;
+            b.defInc = a.defInc;
+            b.defEngine = a.defEngine;
+            b.look = a.look;
+            b.message = a.message;
         }
 
         private String set(int player, String key, String value) {

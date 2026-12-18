@@ -143,7 +143,7 @@ public class GameGUI extends JFrame {
         if ((name.equals("5x5 Puzzles") || name.equals("5x5 Analyzer")) && five == null) {
             JOptionPane.showMessageDialog(this, "The solved 5x5 file (" + Rules.Five.FILE_NAME + ") wasn't found.\n\n"
                     + "It belongs in the project folder (it's in the repository). To rebuild it:\n"
-                    + "    clang -O3 -o solver/solve solver/solve.c\n"
+                    + "    clang -O3 -o solver/solve solver/solve.c -lz\n"
                     + "    solver/solve 5 6 - wins=" + Rules.Five.FILE_NAME, "5x5", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
