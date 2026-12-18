@@ -33,6 +33,7 @@ static uint64_t BIN[33][33];        // binomial coefficients
 static uint32_t LINES[64]; static int NLINES;
 static int NB[25][4], NNB[25];
 static uint8_t TR[8][25];           // TR[t][s] = where square s goes under symmetry t
+static uint32_t ADJ[25];            // squares next to each square
 static uint32_t ODDSQ;              // squares with odd row + column
 static uint8_t SYMS;                // symmetries used: those that keep the turn parity (all 8 on 5x5; 4 of 8 on 4x4)
 
@@ -195,6 +196,128 @@ static void setup(void) {
         for (int s = 0; s < S; s++) if (!(repMask[c] >> s & 1)) { freePos[c][s] = (uint8_t) k; freeSq[c][k++] = (uint8_t) s; }
     }
     NIDX = (uint64_t) NCLASS * NO;
+    for (int s = 0; s < S; s++) for (int k = 0; k < NNB[s]; k++) ADJ[s] |= 1u << NB[s][k];
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// The compact format: only wins of MIN_STORED or more moves are stored. Everything else is worked out:
+//   win in 1   some move makes three in a row
+//   win in 2   some move leaves the opponent lost in 2 plies: they can't win at once, have a move, and every move
+//              they have lets us make three in a row
+//   loss       every move leads to a position the opponent wins (the longest of those, plus one)
+//   draw       anything else (including: the side to move has no legal move)
+// ---------------------------------------------------------------------------------------------------------------
+#define MIN_STORED 3
+
+/** Can the side with pieces me (opponent op) make three in a row with one move? */
+static inline int win1(uint32_t me, uint32_t op) {
+    uint32_t occ = me | op;
+    for (int i = 0; i < NLINES; i++) {
+        uint32_t L = LINES[i], in = me & L;
+        if (__builtin_popcount(in) != 2) continue;
+        uint32_t gap = L & ~in;
+        if (gap & occ) continue;
+        int t = __builtin_ctz(gap);
+        if (ADJ[t] & me & ~L) return 1;                 // a piece from outside the line can step into the gap
+    }
+    return 0;
+}
+static inline int hasMove(uint32_t me, uint32_t occ) {
+    uint32_t m = me;
+    while (m) { int s = __builtin_ctz(m); m &= m - 1; if (ADJ[s] & ~occ) return 1; }
+    return 0;
+}
+/** The side to move (me) loses in exactly 2 plies. */
+static int lost2(uint32_t me, uint32_t op) {
+    uint32_t occ = me | op;
+    if (win1(me, op) || !hasMove(me, occ)) return 0;
+    uint32_t mm = me;
+    while (mm) {
+        int s = __builtin_ctz(mm); mm &= mm - 1;
+        uint32_t free = ADJ[s] & ~occ;
+        while (free) {
+            int t = __builtin_ctz(free); free &= free - 1;
+            uint32_t m2 = (me & ~(1u << s)) | (1u << t);
+            if (hasLine(m2)) return 0;                    // that move wins instead
+            if (!win1(op, m2)) return 0;                  // a move that doesn't lose at once
+        }
+    }
+    return 1;
+}
+static int win2(uint32_t me, uint32_t op) {
+    uint32_t occ = me | op, mm = me;
+    while (mm) {
+        int s = __builtin_ctz(mm); mm &= mm - 1;
+        uint32_t free = ADJ[s] & ~occ;
+        while (free) {
+            int t = __builtin_ctz(free); free &= free - 1;
+            uint32_t m2 = (me & ~(1u << s)) | (1u << t);
+            if (lost2(op, m2)) return 1;
+        }
+    }
+    return 0;
+}
+/** Length (in moves) of a stored win, or 0. Here read from the full table; the game reads its lists instead. */
+static int storedLen(uint32_t x, uint32_t o) {
+    int c = val[indexOf(x, o)], d = c - 2;
+    return (c >= 2 && (d & 1) && (d + 1) / 2 >= MIN_STORED) ? (d + 1) / 2 : 0;
+}
+/** Plies to win for the side to move (me), or 0 if it isn't winning. No lines on the board. */
+static int winDist(uint32_t me, uint32_t op, int meIsX) {
+    if (win1(me, op)) return 1;
+    int s = meIsX ? storedLen(me, op) : storedLen(op, me);
+    if (s) return 2 * s - 1;
+    if (win2(me, op)) return 3;
+    return 0;
+}
+/** The stored byte, worked out the compact way. */
+static int derived(uint32_t x, uint32_t o) {
+    int xm = xToMove(x, o);
+    uint32_t me = xm ? x : o, op = xm ? o : x, occ = x | o;
+    if (hasLine(me)) return 1;
+    if (hasLine(op)) return 2;
+    if (!hasMove(me, occ)) return 0;
+    int w = winDist(me, op, xm);
+    if (w) return w + 2;
+    int worst = -1;
+    uint32_t mm = me;
+    while (mm) {
+        int s = __builtin_ctz(mm); mm &= mm - 1;
+        uint32_t free = ADJ[s] & ~occ;
+        while (free) {
+            int t = __builtin_ctz(free); free &= free - 1;
+            uint32_t m2 = (me & ~(1u << s)) | (1u << t);
+            int d = winDist(op, m2, !xm);
+            if (!d) return 0;                             // a move that doesn't hand the opponent a win: draw
+            if (d > worst) worst = d;
+        }
+    }
+    return worst + 1 + 2;
+}
+static void putVar(FILE *f, uint64_t v) {
+    while (v >= 0x80) { fputc((int) (v & 0x7f) | 0x80, f); v >>= 7; }
+    fputc((int) v, f);
+}
+/** Writes the compact file: header, how many wins of each length, then the sorted indices of stored wins. */
+static void writeWins(const char *path, int maxLen) {
+    FILE *f = fopen(path, "wb");
+    if (!f) { perror(path); exit(1); }
+    uint64_t counts[64] = {0};
+    for (uint64_t i = 0; i < NIDX; i++) { int c = val[i], d = c - 2; if (c >= 2 && (d & 1)) counts[(d + 1) / 2]++; }
+    uint32_t hdr[5] = {0x31575754u /* "TWW1" */, (uint32_t) N, (uint32_t) P, MIN_STORED, (uint32_t) maxLen};
+    fwrite(hdr, sizeof hdr, 1, f);
+    fwrite(counts, sizeof(uint64_t), (size_t) maxLen + 1, f);
+    for (int n = MIN_STORED; n <= maxLen; n++) {
+        fwrite(&counts[n], sizeof(uint64_t), 1, f);
+        uint64_t prev = 0, k = 0;
+        for (uint64_t i = 0; i < NIDX; i++) {
+            int c = val[i], d = c - 2;
+            if (c >= 2 && (d & 1) && (d + 1) / 2 == n) { putVar(f, k == 0 ? i : i - prev); prev = i; k++; }
+        }
+    }
+    long size = ftell(f);
+    fclose(f);
+    printf("wrote %s (%ld bytes): wins of %d+ moves stored, shorter ones worked out\n", path, size, MIN_STORED);
 }
 
 /**
@@ -324,17 +447,40 @@ int main(int argc, char **argv) {
     printf("puzzles (side to move wins in n moves), counted once per symmetry class:\n");
     for (int d = 1; d <= maxD; d += 2) printf("  win in %d: %llu\n", (d + 1) / 2, (unsigned long long) perLevel[d]);
 
-    FILE *f = fopen(argv[3], "wb");
-    if (!f) { perror(argv[3]); return 1; }
-    uint32_t hdr[4] = {0x33525754u /* "TWR3" */, (uint32_t) N, (uint32_t) P, 1};
-    fwrite(hdr, sizeof hdr, 1, f);
-    fwrite(&NIDX, sizeof NIDX, 1, f);
-    if (fwrite(val, 1, NIDX, f) != NIDX) { perror("write"); return 1; }
-    fclose(f);
-    printf("wrote %s\n", argv[3]);
-
-    if (argc > 4) {          // compare with "xmask omask turn result dist" lines exported from the Java table
-        FILE *c = fopen(argv[4], "r");
+    if (strcmp(argv[3], "-") != 0) {                    // "-": don't write the full table
+        FILE *f = fopen(argv[3], "wb");
+        if (!f) { perror(argv[3]); return 1; }
+        uint32_t hdr[4] = {0x33525754u /* "TWR3" */, (uint32_t) N, (uint32_t) P, 1};
+        fwrite(hdr, sizeof hdr, 1, f);
+        fwrite(&NIDX, sizeof NIDX, 1, f);
+        if (fwrite(val, 1, NIDX, f) != NIDX) { perror("write"); return 1; }
+        fclose(f);
+        printf("wrote %s\n", argv[3]);
+    }
+    const char *winsPath = NULL, *checkPath = NULL;
+    int checkDerived = 0;
+    for (int a = 4; a < argc; a++) {
+        if (strncmp(argv[a], "wins=", 5) == 0) winsPath = argv[a] + 5;
+        else if (strcmp(argv[a], "checkderived") == 0) checkDerived = 1;
+        else checkPath = argv[a];
+    }
+    if (winsPath) writeWins(winsPath, maxD / 2 + 1);
+    if (checkDerived) {      // every position, worked out the compact way, must equal the full table
+        double t1 = now();
+        uint64_t bad = 0;
+        #pragma omp parallel for schedule(dynamic, 65536) reduction(+:bad)
+        for (uint64_t i = 0; i < NIDX; i++) {
+            if (val[i] == 1) continue;                        // unused slots and impossible positions
+            uint32_t x, o;
+            decode(i, &x, &o);
+            int d = derived(x, o);
+            if (d != val[i]) { if (bad < 10) printf("index %llu: table %d, worked out %d\n", (unsigned long long) i, val[i], d); bad++; }
+        }
+        printf("compact format check: every position worked out and compared with the full table in %.0f s: %llu differences\n",
+               now() - t1, (unsigned long long) bad);
+    }
+    if (checkPath) {          // compare with "xmask omask turn result dist" lines exported from the Java table
+        FILE *c = fopen(checkPath, "r");
         unsigned xm, om; int turn, res, dist; long lines = 0, bad = 0;
         while (fscanf(c, "%u %u %d %d %d", &xm, &om, &turn, &res, &dist) == 5) {
             lines++;

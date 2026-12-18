@@ -59,7 +59,8 @@ public class DuelScreen extends JPanel {
     Duel.State st;
     private long stAt;
     private boolean updating;
-    private int shownBoard = -2;
+    private long shownBoard = -2;
+    private int shownSize = 0;
 
     // ---- start card ----
     final JTextField nameField = new JTextField(14);
@@ -95,6 +96,15 @@ public class DuelScreen extends JPanel {
             "Only on a win, the clock, or the attacker running out of moves"};
     final JComboBox<String> endBox = new JComboBox<>(END_NAMES);
     final JCheckBox engineBox = new JCheckBox("The defender can see the engine");
+    final JCheckBox noLimitBox = new JCheckBox("No move limit: the attacker still scores by solving it in more moves");
+    /** Bonus time (s at the start of each puzzle) and increment (s per move) for the attacker [0] and defender [1]. */
+    final JSpinner[] bonusSpin = {new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5)),
+            new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5))};
+    final JSpinner[] bonusIncSpin = {new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_INC, 1)),
+            new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_INC, 1))};
+    /** After the other player goes back to the lobby, this player keeps the end-of-match screen until they leave it too. */
+    private Duel.State frozenOver, pendingLive;
+    private boolean wantLobby;
     /** "Symbols": as drawn, or each player shown with the same symbol all match (display only). */
     final DefaultComboBoxModel<String> lookModel = new DefaultComboBoxModel<>();
     final JComboBox<String> lookBox = new JComboBox<>(lookModel);
@@ -129,7 +139,8 @@ public class DuelScreen extends JPanel {
     final JTable engineTable = new JTable(engineModel);
     private final List<Color> engineColors = new ArrayList<>();
     final JTextArea resultsArea = new JTextArea();
-    final JButton rematchButton = GameGUI.button("Back to lobby for a rematch", () -> intent("LOBBY"));
+    final JButton rematchButton = GameGUI.button("Back to lobby for a rematch", this::backToLobby);
+    final JButton exportMatchButton = GameGUI.button("Export match\u2026", this::exportMatch);
     final JButton nextButton = GameGUI.button("Next puzzle", () -> intent("NEXT"));
 
     // ---- centre of the play screen: the board (with role badges) or, between puzzles, a result card ----
@@ -154,6 +165,16 @@ public class DuelScreen extends JPanel {
 
     static final Color ATTACK_BG = new Color(255, 231, 210), ATTACK_FG = new Color(186, 84, 18);
     static final Color DEFEND_BG = new Color(220, 233, 251), DEFEND_FG = new Color(36, 88, 170);
+
+    /** The board (4x4 or 5x5) a minigame of this size is played on. */
+    GameGUI.View view(int size) {
+        return size == 5 && gui.v5 != null ? gui.v5 : gui.v4;
+    }
+
+    /** The board of the current minigame. */
+    GameGUI.View vw() {
+        return view(st == null ? 4 : st.size);
+    }
 
     public DuelScreen(GameGUI gui, Boards boards, JComponent header) {
         super(new BorderLayout());
@@ -278,7 +299,7 @@ public class DuelScreen extends JPanel {
         add(box, heading("Settings (both players must agree)"));
         JLabel xoNote = new JLabel("<html><div style='width:470px'>Who plays X and who plays O is drawn at random at the start "
                 + "(the \"Symbols\" advanced setting can show each player with the same symbol all match) "
-                + "of every minigame. In an 11-move minigame the attacker always plays X (only X has 11-move puzzles).</div></html>");
+                + "of every minigame. When only one side has puzzles that long (11 moves on 4x4), the attacker gets it.</div></html>");
         xoNote.setForeground(MUTED);
         add(box, xoNote);
 
@@ -303,7 +324,7 @@ public class DuelScreen extends JPanel {
         }
 
         JPanel listRow = row();
-        listRow.add(new JLabel("Puzzle lengths (moves to win), separated by commas:"));
+        listRow.add(new JLabel("Puzzle lengths (moves to win), separated by commas; # = 5x5:"));
         listSync = new SyncedField(listField, "list", "list", () -> st.list, Duel::parseList, this::showListInfo);
         listRow.add(listField);
         add(box, listRow);
@@ -342,7 +363,7 @@ public class DuelScreen extends JPanel {
         JPanel box = new JPanel();
         box.setOpaque(false);
         box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        box.setPreferredSize(new Dimension(640, 660));
+        box.setPreferredSize(new Dimension(640, 760));
 
         add(box, heading("Advanced settings (both players must agree)"));
 
@@ -421,6 +442,38 @@ public class DuelScreen extends JPanel {
         lookTip.setForeground(MUTED);
         add(box, lookTip);
 
+        noLimitBox.setOpaque(false);
+        noLimitBox.setToolTipText("Without this, running out of moves (the puzzle's length) ends the puzzle as held.");
+        noLimitBox.addActionListener(e -> {
+            if (!updating) intent("SET", "nolimit", noLimitBox.isSelected() ? "1" : "0");
+        });
+        add(box, noLimitBox);
+
+        // Bonus time and increment by role, on top of each player's own time
+        String[] roles = {"Attacker", "Defender"}, keys = {"atk", "def"};
+        for (int k = 0; k < 2; k++) {
+            final String key = keys[k];
+            final int kk = k;
+            JPanel bRow = row();
+            JLabel l = new JLabel(roles[k] + " bonus:");
+            l.setPreferredSize(new Dimension(110, 22));
+            bRow.add(l);
+            bRow.add(new JLabel("+"));
+            ((JSpinner.DefaultEditor) bonusSpin[k].getEditor()).getTextField().setColumns(3);
+            ((JSpinner.DefaultEditor) bonusIncSpin[k].getEditor()).getTextField().setColumns(3);
+            bRow.add(bonusSpin[k]);
+            bRow.add(new JLabel("seconds per puzzle  +"));
+            bRow.add(bonusIncSpin[k]);
+            bRow.add(new JLabel("per move"));
+            bonusSpin[k].addChangeListener(e -> {
+                if (!updating) intent("SET", key + "bonus", "" + bonusSpin[kk].getValue());
+            });
+            bonusIncSpin[k].addChangeListener(e -> {
+                if (!updating) intent("SET", key + "inc", "" + bonusIncSpin[kk].getValue());
+            });
+            add(box, bRow);
+        }
+
         engineBox.setOpaque(false);
         engineBox.addActionListener(e -> {
             if (!updating) intent("SET", "engine", engineBox.isSelected() ? "1" : "0");
@@ -458,12 +511,12 @@ public class DuelScreen extends JPanel {
             public boolean canPick(int square) {
                 if (st == null || !Duel.PLAY.equals(st.phase) || st.board < 0) return false;
                 int mySymbol = st.symbolOf(me);
-                return boards.getTurn(st.board) == mySymbol && gui.ownerOf(st.board, square) == mySymbol;
+                return vw().r.turn(st.board) == mySymbol && vw().ownerOf(st.board, square) == mySymbol;
             }
 
             @Override
             public Set<Integer> targets(int square) {
-                return gui.legalTargets(st.board, square);
+                return vw().legalTargets(st.board, square);
             }
 
             @Override
@@ -605,7 +658,7 @@ public class DuelScreen extends JPanel {
         analyzeOverRow.add(analyzePick);
         analyzeOverRow.add(analyzePickButton);
         for (JComponent c : new JComponent[]{betweenKicker, betweenTitle, betweenReason, betweenScore, betweenNext,
-                betweenCountdown, betweenWait, nextButton, rematchButton, analyzeButton, analyzeOverRow}) {
+                betweenCountdown, betweenWait, nextButton, rematchButton, exportMatchButton, analyzeButton, analyzeOverRow}) {
             c.setAlignmentX(CENTER_ALIGNMENT);
             box.add(c);
             box.add(Box.createVerticalStrut(c == betweenTitle || c == betweenScore ? 14 : 8));
@@ -660,7 +713,7 @@ public class DuelScreen extends JPanel {
         }
         role = Role.HOST;
         me = 0;
-        match = new Duel.Match(boards, myName(), new Random());
+        match = new Duel.Match(gui.four, gui.five, myName(), new Random());
         responder = new Duel.DiscoveryResponder(match.s.names[0], server.port());
         server.acceptLoop(socket -> SwingUtilities.invokeLater(() -> guestArrived(socket)));
         List<String> addrs = Duel.localAddresses();
@@ -686,7 +739,7 @@ public class DuelScreen extends JPanel {
         me = 0;
         robot = true;
         robotTurnKey = "";
-        match = new Duel.Match(boards, myName(), new Random());
+        match = new Duel.Match(gui.four, gui.five, myName(), new Random());
         match.guestJoined(ROBOT_NAME);
         match.s.message = "Test match against a robot that plays the engine's best move.";
         publish();
@@ -711,14 +764,14 @@ public class DuelScreen extends JPanel {
                 err = match.handle(1, new String[]{"NEXT"}, now);
                 acted = true;
             }
-        } else if (Duel.PLAY.equals(s.phase) && s.board >= 0 && s.playerOfSymbol(boards.getTurn(s.board)) == 1) {
+        } else if (Duel.PLAY.equals(s.phase) && s.board >= 0 && s.playerOfSymbol(view(s.size).r.turn(s.board)) == 1) {
             String key = s.index + "/" + s.board;
             if (!key.equals(robotTurnKey)) {           // the robot's turn just started: think for a moment
                 robotTurnKey = key;
                 robotMoveAt = now + ROBOT_THINK_MS;
             } else if (now >= robotMoveAt) {
-                int next = gui.bestMove(s.board, false);
-                int[] mv = next < 0 ? null : boards.moveBetween(s.board, next);
+                long next = view(s.size).bestMove(s.board, false);
+                int[] mv = next < 0 ? null : view(s.size).r.moveBetween(s.board, next);
                 if (mv != null) {
                     err = match.handle(1, new String[]{"MOVE", String.valueOf(mv[0]), String.valueOf(mv[1])}, now);
                     acted = true;
@@ -912,7 +965,22 @@ public class DuelScreen extends JPanel {
         backToStart(" ");
     }
 
+    /** Leaves the end-of-match screen for the lobby (asking for a rematch, or joining the other player who already left). */
+    private void backToLobby() {
+        wantLobby = true;
+        if (frozenOver != null) {
+            Duel.State live = pendingLive;
+            frozenOver = pendingLive = null;
+            show(live);
+            intent("HERE");                               // tells the other player, waiting in the lobby, that we're back
+        } else {
+            intent("LOBBY");
+        }
+    }
+
     private void backToStart(String message) {
+        frozenOver = pendingLive = null;
+        wantLobby = false;
         listSync.reset();
         pointsSync.reset();
         showingAdvanced = false;
@@ -921,6 +989,7 @@ public class DuelScreen extends JPanel {
         robot = false;
         st = null;
         shownBoard = -2;
+        shownSize = 0;
         shownEngineKey = "";
         shownCenter = "";
         if (analysis != null) analysis.close();
@@ -987,6 +1056,10 @@ public class DuelScreen extends JPanel {
 
     private void toggleAgree() {
         if (st == null) return;
+        if (!st.agreed[me] && gui.five == null && Duel.usesFive(st.list)) {
+            flash("The list has 5x5 puzzles (#), but this device doesn't have the 5x5 file (" + Rules.Five.FILE_NAME + ").");
+            return;
+        }
         intent("AGREE", st.agreed[me] ? "0" : "1");
     }
 
@@ -1113,7 +1186,7 @@ public class DuelScreen extends JPanel {
                 StringBuilder sb = new StringBuilder("Each entry's two minigames: ");
                 for (int i = 0; i < pts.length; i++) {
                     if (i > 0) sb.append(", ");
-                    sb.append("win in ").append(lengths[i]).append(" \u2192 ").append(pts[i]).append(pts[i] == 1 ? " pt" : " pts");
+                    sb.append("win in ").append(Duel.entryText(lengths[i])).append(" \u2192 ").append(pts[i]).append(pts[i] == 1 ? " pt" : " pts");
                 }
                 pointsInfo.setText("<html><div style='width:500px'>" + sb + ". Changes are shared as you type.</div></html>");
             }
@@ -1133,6 +1206,9 @@ public class DuelScreen extends JPanel {
         if (!st.points.trim().isEmpty()) parts.add("points: " + st.points);
         if (st.toEnd) parts.add("puzzles are played to the end");
         if (!st.defEngine) parts.add("no engine for the defender");
+        if (st.noLimit) parts.add("no move limit");
+        if (st.atkBonus > 0 || st.atkInc > 0) parts.add("attacker bonus +" + st.atkBonus + " s, +" + st.atkInc + " s per move");
+        if (st.defBonus > 0 || st.defInc > 0) parts.add("defender bonus +" + st.defBonus + " s, +" + st.defInc + " s per move");
         if (st.look != Duel.LOOK_DRAWN) parts.add("symbols: " + n0 + " always " + (st.look == Duel.LOOK_HOST_X ? "X" : "O")
                 + ", " + n1 + " always " + (st.look == Duel.LOOK_HOST_X ? "O" : "X"));
         if (parts.size() == 1) parts.add("everything else standard");
@@ -1142,9 +1218,13 @@ public class DuelScreen extends JPanel {
     private void showListInfo() {
         try {
             int[] list = Duel.parseList(listField.getText());
+            int fives = 0;
+            for (int e : list) if (Duel.isFive(e)) fives++;
             listInfo.setForeground(MUTED);
-            listInfo.setText(list.length + (list.length == 1 ? " length" : " lengths") + ", each played twice: "
-                    + 2 * list.length + " minigames. Changes are shared as you type.");
+            listInfo.setText("<html><div style='width:470px'>" + list.length + (list.length == 1 ? " entry" : " entries")
+                    + (fives == 0 ? "" : " (" + fives + " on 5x5)") + ", each played twice: " + 2 * list.length + " minigames. "
+                    + (fives > 0 && gui.five == null ? "<font color='#b42d28'>This device doesn't have the 5x5 file.</font> " : "")
+                    + "Changes are shared as you type.</div></html>");
         } catch (IllegalArgumentException e) {
             listInfo.setForeground(BAD);
             listInfo.setText(e.getMessage());
@@ -1164,12 +1244,13 @@ public class DuelScreen extends JPanel {
             penaltyInfo.setText(" ");
             return;
         }
-        StringBuilder sb = new StringBuilder("With the penalties (lengths are capped at " + Duel.MAX_N + "): ");
+        StringBuilder sb = new StringBuilder("With the penalties (lengths are capped at " + Duel.MAX_N + " on 4x4 and "
+                + Duel.MAX_N5 + " on 5x5): ");
         for (int p = 0; p < 2; p++) {
             sb.append(p == 0 ? n0 : n1).append(" attacks ");
             for (int i = 0; i < list.length; i++) {
                 if (i > 0) sb.append(", ");
-                sb.append(Duel.attackLength(list[i], st.penalty[p]));
+                sb.append(Duel.isFive(list[i]) ? "#" : "").append(Duel.attackLength(list[i], st.penalty[p]));
             }
             sb.append(p == 0 ? ". " : ".");
         }
@@ -1190,6 +1271,27 @@ public class DuelScreen extends JPanel {
 
     /** Shows a state from the host (or from our own Match when hosting). */
     void show(Duel.State s) {
+        if (frozenOver != null) {                         // still looking at the end of the match
+            pendingLive = s;
+            return;
+        }
+        if (st != null && Duel.OVER.equals(st.phase) && Duel.LOBBY.equals(s.phase) && !wantLobby) {
+            // The other player went back to the lobby: stay on the end screen until this player leaves it too
+            frozenOver = st;
+            pendingLive = s;
+            Toolkit.getDefaultToolkit().beep();
+            betweenWait.setVisible(true);
+            betweenWait.setForeground(ACCENT);
+            betweenWait.setText(s.message.isEmpty() ? st.names[1 - me] + " has gone back to the lobby." : s.message);
+            rematchButton.setText("Back to the lobby (" + st.names[1 - me] + " is there)");
+            return;
+        }
+        wantLobby = false;
+        rematchButton.setText("Back to lobby for a rematch");
+        // In the lobby, waiting for the other player to leave the end screen: let this player know when they arrive
+        if (st != null && Duel.LOBBY.equals(st.phase) && Duel.LOBBY.equals(s.phase) && st.atEnd[1 - me] && !s.atEnd[1 - me]) {
+            Toolkit.getDefaultToolkit().beep();
+        }
         st = s;
         stAt = System.currentTimeMillis();
         if (Duel.LOBBY.equals(s.phase)) {
@@ -1241,6 +1343,11 @@ public class DuelScreen extends JPanel {
         }
         lookBox.setSelectedIndex(Math.max(0, Math.min(2, st.look)));
         engineBox.setSelected(st.defEngine);
+        noLimitBox.setSelected(st.noLimit);
+        bonusSpin[0].setValue(st.atkBonus);
+        bonusSpin[1].setValue(st.defBonus);
+        bonusIncSpin[0].setValue(st.atkInc);
+        bonusIncSpin[1].setValue(st.defInc);
         showPointsInfo();
         String problem = Duel.startProblem(st);
         problemLabel.setVisible(problem != null);
@@ -1256,6 +1363,10 @@ public class DuelScreen extends JPanel {
                 : (st.agreed[me] ? "\u2713 You agreed. " : "You haven't agreed yet. ")
                 + (st.agreed[1 - me] ? "\u2713 " + other + " agreed." : other + " hasn't agreed yet.")
                 + " Changing any setting cancels both agreements.";
+        if (guest && st.atEnd[1 - me]) {
+            a = "<b><font color='#263a6c'>" + other + " is still looking at the end of the match; you'll hear a beep when they're "
+                    + "back.</font></b> " + a;
+        }
         agreeStatus.setText("<html><div style='width:470px'>" + a + "</div></html>");
         advAgreeStatus.setText("<html><div style='width:500px'>" + a + "</div></html>");
         lobbyMessage.setForeground(MUTED);
@@ -1277,8 +1388,9 @@ public class DuelScreen extends JPanel {
         } else {
             int pen = st.attacker >= 0 ? st.penalty[st.attacker] : 0;
             String penText = pen == 0 ? "" : "  (" + st.baseN + " + " + pen + " penalty"
-                    + (st.baseN + pen > Duel.MAX_N ? ", capped at " + Duel.MAX_N : "") + ")";
-            minigameLabel.setText("Minigame " + (st.index + 1) + " of " + st.total + "  \u00b7  win in " + st.n + penText);
+                    + (st.baseN + pen > Duel.maxLength(st.size) ? ", capped at " + Duel.maxLength(st.size) : "") + ")";
+            minigameLabel.setText("Minigame " + (st.index + 1) + " of " + st.total + "  \u00b7  " + st.size + "x" + st.size
+                    + "  \u00b7  win in " + st.n + penText);
             String r = a == me ? "You attack with " + sym(me) + ": win within " + st.n + (st.n == 1 ? " move." : " moves.")
                     : "You defend with " + sym(me) + ": " + st.names[a] + " has to win within " + st.n + (st.n == 1 ? " move." : " moves.");
             GameGUI.setWrapped(roleLabel, r, Color.DARK_GRAY);
@@ -1286,6 +1398,7 @@ public class DuelScreen extends JPanel {
             movesLeftLabel.setForeground(ACCENT);
         }
         rematchButton.setVisible(over);
+        exportMatchButton.setVisible(over && !st.results.isEmpty());
         // Next puzzle: only while waiting between minigames, and only until this player has pressed it
         nextButton.setVisible(Duel.RESULT.equals(st.phase));
         nextButton.setEnabled(Duel.RESULT.equals(st.phase) && !st.next[me]);
@@ -1308,18 +1421,20 @@ public class DuelScreen extends JPanel {
         }
 
         // Board: only reset it when the position changes, so a half-made move isn't lost on a clock update
-        if (st.board != shownBoard) {
+        if (st.board != shownBoard || st.size != shownSize) {
+            boardPanel.view = vw();                       // 4x4 or 5x5, as the minigame's list entry says
             boardPanel.setBoard(st.board);
             shownBoard = st.board;
+            shownSize = st.size;
         }
         boardPanel.swapSymbols = st.swapped();            // display only: the "Symbols" setting
         boardPanel.lastMove = st.lastFrom >= 0 ? new int[]{st.lastFrom, st.lastTo} : null;
-        boardPanel.winLine = st.board >= 0 ? gui.winningSquares(st.board) : Collections.emptySet();
+        boardPanel.winLine = st.board >= 0 ? vw().winningSquares(st.board) : Collections.emptySet();
 
         // Engine: only the defender sees it
         boolean showEngine = playing && d == me && st.defEngine && st.board >= 0;
         enginePanel.setVisible(showEngine);
-        String engineKey = showEngine + "/" + st.board + "/" + st.phase + "/" + st.movesLeft + "/" + st.swapped();
+        String engineKey = showEngine + "/" + st.size + "/" + st.board + "/" + st.phase + "/" + st.movesLeft + "/" + st.swapped();
         if (engineKey.equals(shownEngineKey)) {
             updateResults();
             updateClocks();
@@ -1330,15 +1445,16 @@ public class DuelScreen extends JPanel {
         engineColors.clear();
         boardPanel.arrow = null;
         if (showEngine) {
-            int toMove = boards.getTurn(st.board);
-            List<GameGUI.MoveEval> evals = gui.evaluateMoves(st.board);
+            GameGUI.View v = vw();
+            int toMove = v.r.turn(st.board);
+            List<GameGUI.MoveEval> evals = v.evaluateMoves(st.board);
             for (GameGUI.MoveEval e : evals) {
-                engineModel.addRow(new Object[]{gui.moveText(st.board, (int) e.next, st.swapped()), e.resultLabel()});
+                engineModel.addRow(new Object[]{v.moveText(st.board, e.next, st.swapped()), e.resultLabel()});
                 engineColors.add(e.color());
             }
-            int need = (boards.getDistance(st.board) + 1) / 2;
+            int need = (v.r.distance(st.board) + 1) / 2;
             String side = toMove == st.symbolOf(me) ? "Your moves, best first. " : st.names[a] + "'s moves, best first. ";
-            engineInfo.setText("<html><div style='width:300px'>" + side + (gui.gameOverText(st.board) == null
+            engineInfo.setText("<html><div style='width:300px'>" + side + (v.gameOverText(st.board, false) == null
                     ? st.names[a] + " needs " + need + " more " + (need == 1 ? "move" : "moves") + " with best play, and has "
                     + st.movesLeft + ".</div></html>" : "</div></html>"));
             if (!evals.isEmpty() && Duel.PLAY.equals(st.phase)) {
@@ -1375,8 +1491,11 @@ public class DuelScreen extends JPanel {
         int symbol = st.shownSymbol(player);
         boolean attacking = player == st.attacker;
         String who = player == me ? "You" : st.names[player];
-        String moves = st.n + (st.n == 1 ? " move" : " moves");
-        String detail = attacking ? "must win within " + moves
+        String moves = st.n + (st.n == 1 ? " move" : " moves") + (st.size == 5 ? " (5x5)" : "");
+        String detail = st.noLimit
+                ? (attacking ? "must win (a win in " + moves + ", no move limit)"
+                : "must stop " + (st.attacker == me ? "you" : st.names[st.attacker]) + " winning (no move limit)")
+                : attacking ? "must win within " + moves
                 : "must stop " + (st.attacker == me ? "you" : st.names[st.attacker]) + " winning within " + moves;
         if (st.worth != 1) detail += " &middot; worth " + st.worth + (st.worth == 1 ? " point" : " points");
         badge.setIcon(symbolIcon(symbol, big ? 44 : 32));
@@ -1462,7 +1581,7 @@ public class DuelScreen extends JPanel {
         for (int i = 0; i < st.results.size(); i++) {
             Duel.Result r = st.results.get(i);
             sb.append(i + 1).append(". ").append(st.names[r.attacker]).append(" attacked with ").append((r.symbol ^ (st.swapped(r) ? 1 : 0)) == 0 ? "X" : "O")
-                    .append(" (win in ").append(r.n).append("): ")
+                    .append(" (win in ").append(r.n).append(r.size == 5 ? " on 5x5" : "").append("): ")
                     .append(r.attackerWon ? (r.points == 1 ? "scored. " : "scored " + r.points + ". ") : "held. ").append(r.reason).append('\n');
         }
         if (st.results.isEmpty()) sb.append("No minigames finished yet.");
@@ -1493,11 +1612,11 @@ public class DuelScreen extends JPanel {
             case Duel.COUNTDOWN:
                 status = (st.message.isEmpty() ? "" : st.message + "  ")
                         + "Next: " + (st.attacker == me ? "you attack" : st.names[st.attacker] + " attacks") + " with "
-                        + sym(st.attacker) + ", win in " + st.n + ". Starting in " + Math.max(1, secs) + "\u2026";
+                        + sym(st.attacker) + ", win in " + st.n + (st.size == 5 ? " on 5x5" : "") + ". Starting in " + Math.max(1, secs) + "\u2026";
                 c = ACCENT;
                 break;
             case Duel.PLAY:
-                boolean myTurn = boards.getTurn(st.board) == st.symbolOf(me);
+                boolean myTurn = vw().r.turn(st.board) == st.symbolOf(me);
                 status = myTurn ? "Your move." : st.names[1 - me] + " is thinking\u2026";
                 c = myTurn ? GOOD : Color.DARK_GRAY;
                 break;
@@ -1536,6 +1655,59 @@ public class DuelScreen extends JPanel {
     // =====================================================================
 
     /**
+     * One finished minigame as export text (without the file's first lines): who attacked, the result, the
+     * starting position and every move, with X and O as they were shown here (the Symbols setting).
+     */
+    String minigameText(int i, Duel.Result r) {
+        Rules rr = view(r.size).r;
+        boolean sw = st.swapped(r);
+        int shownSym = r.symbol ^ (sw ? 1 : 0);
+        StringBuilder sb = new StringBuilder();
+        sb.append("Players: ").append(st.names[0]).append(" (host) and ").append(st.names[1]).append('\n');
+        sb.append("Minigame: ").append(i + 1).append(" of ").append(st.total).append('\n');
+        sb.append("Attacker: ").append(st.names[r.attacker]).append(" (").append(shownSym == 0 ? "X" : "O").append("), win in ")
+                .append(r.n).append(r.n == 1 ? " move" : " moves").append(r.points != 1 ? ", worth " + r.points + " points" : "").append('\n');
+        sb.append("Result: ").append(r.attackerWon ? st.names[r.attacker] + " scored" : st.names[1 - r.attacker] + " held")
+                .append(". ").append(r.reason).append('\n');
+        sb.append(Exports.position(rr, GameGUI.shownOf(rr, r.start, sw), rr.turn(r.start) ^ (sw ? 1 : 0)));
+        sb.append("Saved: whole history\n");
+        int[][] moves = r.moveList();
+        if (moves.length > 0) {
+            sb.append("Moves:\n");
+            long b = r.start;
+            for (int k = 0; k < moves.length; k++) {
+                sb.append(Exports.moveLine(rr, 0, false, k + 1, rr.turn(b) ^ (sw ? 1 : 0), moves[k][0], moves[k][1], false));
+                b = rr.apply(b, moves[k][0], moves[k][1]);
+            }
+        }
+        return sb.toString();
+    }
+
+    /** The whole match: players, settings, the result, then every minigame. Import opens one of them in the Analyzer. */
+    void exportMatch() {
+        if (st == null || st.results.isEmpty()) return;
+        StringBuilder sb = new StringBuilder(Exports.MAGIC + "\nType: duel match\n");
+        sb.append("Players: ").append(st.names[0]).append(" (host) and ").append(st.names[1]).append('\n');
+        sb.append("Score: ").append(st.names[0]).append(' ').append(st.scores[0]).append(", ").append(st.names[1]).append(' ')
+                .append(st.scores[1]).append(st.winner == 2 ? " (a draw)" : st.winner >= 0 ? " (" + st.names[st.winner] + " wins)" : "").append('\n');
+        sb.append("Puzzle lengths: ").append(st.list).append('\n');
+        if (!st.points.trim().isEmpty()) sb.append("Points: ").append(st.points).append('\n');
+        sb.append("Time: ").append(st.names[0]).append(' ').append(st.baseSec[0]).append("+").append(st.incSec[0]).append(" s, ")
+                .append(st.names[1]).append(' ').append(st.baseSec[1]).append("+").append(st.incSec[1]).append(" s\n");
+        if (st.penalty[0] > 0 || st.penalty[1] > 0) sb.append("Penalties: ").append(st.names[0]).append(" +").append(st.penalty[0])
+                .append(", ").append(st.names[1]).append(" +").append(st.penalty[1]).append('\n');
+        for (int i = 0; i < st.results.size(); i++) {
+            Duel.Result r = st.results.get(i);
+            sb.append("\nMinigame ").append(i + 1).append(" of ").append(st.total).append(": ").append(st.names[r.attacker])
+                    .append(" attacks, win in ").append(r.n).append(r.size == 5 ? " (5x5)" : "").append(" \u2014 ")
+                    .append(r.attackerWon ? "scored" : "held").append('\n');
+            sb.append("Board: ").append(r.size).append('x').append(r.size).append('\n');
+            sb.append(minigameText(i, r));
+        }
+        gui.saveText(this, "duel-match.txt", sb.toString());
+    }
+
+    /**
      * An analysis board for a finished puzzle. It opens at the final position and remembers every move from the
      * puzzle's start, so the back arrows step all the way back. Trying other moves is allowed; "Back to the
      * puzzle's moves" restores the real game. Scores come from the solved game, as in the Analyzer.
@@ -1554,11 +1726,15 @@ public class DuelScreen extends JPanel {
         };
         final JTable movesTable = new JTable(movesModel);
         private final List<Color> moveColors = new ArrayList<>();
-        private final List<Integer> moveNext = new ArrayList<>();
+        private final List<Long> moveNext = new ArrayList<>();
         final JButton backToGame = GameGUI.button("Back to the puzzle's moves", this::backToGame);
-        private List<Integer> game = new ArrayList<>();   // boards from the puzzle's start to its end
+        private List<Long> game = new ArrayList<>();      // positions from the puzzle's start to its end
         private boolean swap;                             // shown with X and O swapped, as the puzzle was played
-        private List<Integer> line = new ArrayList<>();   // what is being looked at (the game, or a tried line)
+        private List<Long> line = new ArrayList<>();      // what is being looked at (the game, or a tried line)
+        private GameGUI.View sv;                          // the board this puzzle was played on
+        /** The minigame on show, for exporting it. */
+        Duel.Result shownResult;
+        int shownIndex;
         int index;
         private boolean listUpdating;
 
@@ -1573,7 +1749,14 @@ public class DuelScreen extends JPanel {
             title.setFont(GameGUI.BOLD_FONT);
             title.setForeground(ACCENT);
             top.add(title, BorderLayout.CENTER);
-            top.add(GameGUI.button("Close", this::close), BorderLayout.EAST);
+            JPanel topButtons = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
+            topButtons.setOpaque(false);
+            topButtons.add(GameGUI.button("Export\u2026", () -> {
+                if (shownResult != null) gui.saveText(this, "duel-puzzle-" + (shownIndex + 1) + ".txt",
+                        Exports.header("duel minigame", shownResult.size) + minigameText(shownIndex, shownResult));
+            }));
+            topButtons.add(GameGUI.button("Close", this::close));
+            top.add(topButtons, BorderLayout.EAST);
             add(top, BorderLayout.NORTH);
 
             JPanel middle = new JPanel(new BorderLayout(0, 4));
@@ -1582,18 +1765,18 @@ public class DuelScreen extends JPanel {
             board.setController(new GameGUI.BoardController() {
                 @Override
                 public boolean canPick(int square) {
-                    int b = current();
-                    return gui.gameOverText(b) == null && gui.ownerOf(b, square) == boards.getTurn(b);
+                    long b = current();
+                    return sv.gameOverText(b, false) == null && sv.ownerOf(b, square) == sv.r.turn(b);
                 }
 
                 @Override
                 public Set<Integer> targets(int square) {
-                    return gui.legalTargets(current(), square);
+                    return sv.legalTargets(current(), square);
                 }
 
                 @Override
                 public void moved(int from, int to) {
-                    tryMove(boards.applyMove(current(), from, to));
+                    tryMove(sv.r.apply(current(), from, to));
                 }
             });
             middle.add(board, BorderLayout.CENTER);
@@ -1655,17 +1838,21 @@ public class DuelScreen extends JPanel {
             add(bottom, BorderLayout.SOUTH);
         }
 
-        int current() {
+        long current() {
             return line.get(index);
         }
 
         /** Shows a finished puzzle, starting at its final position. */
         void open(int resultIndex, Duel.Result r) {
+            sv = view(r.size);
+            board.view = sv;
+            shownResult = r;
+            shownIndex = resultIndex;
             game = new ArrayList<>();
-            int b = r.start;
+            long b = r.start;
             game.add(b);
             for (int[] m : r.moveList()) {
-                b = boards.applyMove(b, m[0], m[1]);
+                b = sv.r.apply(b, m[0], m[1]);
                 game.add(b);
             }
             line = new ArrayList<>(game);
@@ -1673,7 +1860,7 @@ public class DuelScreen extends JPanel {
             swap = st.swapped(r);
             board.swapSymbols = swap;
             title.setText("<html>Puzzle " + (resultIndex + 1) + ": " + st.names[r.attacker] + " attacked with "
-                    + ((r.symbol ^ (swap ? 1 : 0)) == 0 ? "X" : "O") + ", win in " + r.n + "</html>");
+                    + ((r.symbol ^ (swap ? 1 : 0)) == 0 ? "X" : "O") + ", win in " + r.n + (r.size == 5 ? " (5x5)" : "") + "</html>");
             setVisible(true);
             refresh();
             if (getParent() != null) getParent().revalidate();
@@ -1692,7 +1879,7 @@ public class DuelScreen extends JPanel {
         }
 
         /** Tries a move from the current position: anything after it in the line is replaced. */
-        private void tryMove(int next) {
+        private void tryMove(long next) {
             while (line.size() > index + 1) line.remove(line.size() - 1);
             line.add(next);
             index++;
@@ -1713,23 +1900,23 @@ public class DuelScreen extends JPanel {
         }
 
         private void refresh() {
-            int b = current();
+            long b = current();
             board.setBoard(b);
-            board.lastMove = index > 0 ? boards.moveBetween(line.get(index - 1), b) : null;
-            board.winLine = gui.winningSquares(b);
-            List<GameGUI.MoveEval> evals = gui.evaluateMoves(b);
+            board.lastMove = index > 0 ? sv.r.moveBetween(line.get(index - 1), b) : null;
+            board.winLine = sv.winningSquares(b);
+            List<GameGUI.MoveEval> evals = sv.evaluateMoves(b);
             board.arrow = evals.isEmpty() ? null : new int[]{evals.get(0).from, evals.get(0).to};
             int shared = sharedWithGame();
             String where = index == 0 ? "Start of the puzzle" : index < shared ? "After move " + index + " of " + (game.size() - 1)
                     : "Trying your own moves";
-            evalLabel.setForeground(gui.resultColor(b, swap));
-            evalLabel.setText("<html><div style='width:290px'>" + where + ". " + gui.resultText(b, swap) + "</div></html>");
+            evalLabel.setForeground(sv.resultColor(b, swap));
+            evalLabel.setText("<html><div style='width:290px'>" + where + ". " + sv.resultText(b, swap) + "</div></html>");
 
             listUpdating = true;
             lineModel.clear();
             lineModel.addElement("Start");
             for (int k = 1; k < line.size(); k++) {
-                lineModel.addElement(String.format("%2d. ", k) + gui.moveText(line.get(k - 1), line.get(k), swap) + (k >= shared ? "  (tried)" : ""));
+                lineModel.addElement(String.format("%2d. ", k) + sv.moveText(line.get(k - 1), line.get(k), swap) + (k >= shared ? "  (tried)" : ""));
             }
             lineList.setSelectedIndex(index);
             lineList.ensureIndexIsVisible(index);
@@ -1739,9 +1926,9 @@ public class DuelScreen extends JPanel {
             moveColors.clear();
             moveNext.clear();
             for (GameGUI.MoveEval e : evals) {
-                movesModel.addRow(new Object[]{gui.moveText(b, (int) e.next, swap), e.resultLabel()});
+                movesModel.addRow(new Object[]{sv.moveText(b, e.next, swap), e.resultLabel()});
                 moveColors.add(e.color());
-                moveNext.add((int) e.next);
+                moveNext.add(e.next);
             }
             backToGame.setVisible(!line.equals(game));
             board.repaint();

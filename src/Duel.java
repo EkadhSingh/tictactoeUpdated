@@ -40,8 +40,11 @@ import java.util.function.Consumer;
  * runs out. The defender holds (no point for anyone) if the attacker's clock runs out, or as soon as the attacker
  * plays a move after which they can no longer force a win within the moves they have left.
  *
- * Who plays X and who plays O is drawn at random at the start of every minigame (except that in an 11-move
- * minigame the attacker always plays X, because only X has 11-move puzzles).
+ * Boards: a list entry "3" is a 4x4 puzzle (win in 3 moves), "#3" a 5x5 one (6 pieces each). Each minigame is played
+ * on its entry's board. Both devices need the 5x5 file to use 5x5 entries.
+ *
+ * Who plays X and who plays O is drawn at random at the start of every minigame (except that when only one side has
+ * puzzles of that length, e.g. 11 moves on 4x4, the attacker gets that side).
  *
  * Penalty (optional, agreed by both): a player's penalty is added to every puzzle length they attack, so a stronger
  * player can give a weaker one a head start. Lengths are capped at MAX_N.
@@ -57,7 +60,7 @@ import java.util.function.Consumer;
  * State to the other device after every change. The other device only sends what its player does.
  */
 public class Duel {
-    public static final String PROTOCOL = "PUZZLEDUEL2";   // bumped whenever the messages change
+    public static final String PROTOCOL = "PUZZLEDUEL4";   // bumped whenever the messages change
     public static final int TCP_PORT = 47474;
     public static final int DISCOVERY_PORT = 47475;
     /** What happens between minigames (an agreed setting). Then an n-second timer runs (0 to MAX_GAP_SEC). */
@@ -66,11 +69,46 @@ public class Duel {
             "Both players press Next, then timer"};
     public static final int MAX_GAP_SEC = 60;
     /**
-     * Longest puzzle allowed. Every length has puzzles for both X and O, except 11, which only X has
-     * (16 positions); in an 11-move minigame the attacker therefore always plays X.
+     * Longest puzzle on each board: 11 moves on 4x4 (only X has 11-move puzzles, so the attacker gets X), 12 on 5x5.
+     * Penalties never push a length past its board's maximum.
      */
-    public static final int MAX_N = 11;
+    public static final int MAX_N = 11, MAX_N5 = 12;
+
+    /** List entries are numbers: the length for 4x4, FIVE + length for 5x5 ("#length" in the text). */
+    public static final int FIVE = 100;
+
+    public static boolean isFive(int entry) {
+        return entry >= FIVE;
+    }
+
+    public static int lengthOf(int entry) {
+        return entry % FIVE;
+    }
+
+    public static int sizeOf(int entry) {
+        return isFive(entry) ? 5 : 4;
+    }
+
+    public static int maxLength(int size) {
+        return size == 5 ? MAX_N5 : MAX_N;
+    }
+
+    /** How an entry is written: "3" or "#3". */
+    public static String entryText(int entry) {
+        return (isFive(entry) ? "#" : "") + lengthOf(entry);
+    }
+
+    /** True if the list has any 5x5 entries (both devices then need the 5x5 file). */
+    public static boolean usesFive(String list) {
+        try {
+            for (int e : parseList(list)) if (isFive(e)) return true;
+        } catch (IllegalArgumentException ignored) {
+        }
+        return false;
+    }
     public static final String DEFAULT_LIST = "1, 1, 2, 2, 3, 3, 3";
+    /** Largest bonus time (seconds at the start of a puzzle) and bonus increment (seconds per move) for a role. */
+    public static final int MAX_BONUS_SEC = 600, MAX_BONUS_INC = 60;
     /** Largest penalty a player can be given (moves added to each puzzle they attack). */
     public static final int MAX_PENALTY = 10;
     /**
@@ -92,8 +130,9 @@ public class Duel {
         public int attacker, n;
         /** The attacker's pieces in that minigame: 0 = X, 1 = O. */
         public int symbol;
-        /** The puzzle's starting board and every move played, as "from-to" pairs separated by dots. */
-        public int start = -1;
+        /** The puzzle's board size (4 or 5), its starting position and every move played, as "from-to" pairs separated by dots. */
+        public int size = 4;
+        public long start = -1;
         public String moves = "";
         /** What a win as attacker was worth in this minigame. */
         public int points = 1;
@@ -144,15 +183,28 @@ public class Duel {
          * of moves, not as soon as the attacker can no longer force the win.
          */
         public boolean toEnd;
+        /**
+         * No move limit: the attacker may take more moves than the puzzle's length (solving a 3-move puzzle in 4 moves
+         * still scores). With toEnd off the minigame then ends once the attacker can't force a win at all; with toEnd
+         * on, only a win, the clock or a draw (no legal moves) ends it.
+         */
+        public boolean noLimit;
+        /** Bonus seconds on the clock at the start of each puzzle, and bonus increment per move, by role (agreed). */
+        public int atkBonus, atkInc, defBonus, defInc;
         /** The defender sees the engine's verdict on every move. */
         public boolean defEngine = true;
         /** LOOK_DRAWN, LOOK_HOST_X or LOOK_HOST_O: which symbol each player is shown with (display only). */
         public int look = LOOK_DRAWN;
         public boolean[] agreed = new boolean[2];
+        /** After a match: this player is still looking at the end-of-match screen (the other went back to the lobby). */
+        public boolean[] atEnd = new boolean[2];
         public int[] scores = new int[2];
         /** Current minigame (0-based) and how many minigames the match has. */
         public int index = -1, total;
-        public int attacker = -1, n, board = -1, movesLeft;
+        public int attacker = -1, n, movesLeft;
+        /** The current puzzle's position (a Rules position of its board) and the board size (4 or 5). */
+        public long board = -1;
+        public int size = 4;
         /** The list's length for the current minigame, before the attacker's penalty was added. */
         public int baseN;
         /** What winning the current minigame as attacker is worth. */
@@ -220,11 +272,18 @@ public class Duel {
             m.put("list", list);
             m.put("pts", points);
             m.put("end", toEnd ? "1" : "0");
+            m.put("nolim", noLimit ? "1" : "0");
+            m.put("ab", "" + atkBonus);
+            m.put("ai", "" + atkInc);
+            m.put("db", "" + defBonus);
+            m.put("di", "" + defInc);
             m.put("eng", defEngine ? "1" : "0");
             m.put("look", "" + look);
             m.put("worth", "" + worth);
             m.put("a0", agreed[0] ? "1" : "0");
             m.put("a1", agreed[1] ? "1" : "0");
+            m.put("e0", atEnd[0] ? "1" : "0");
+            m.put("e1", atEnd[1] ? "1" : "0");
             m.put("s0", "" + scores[0]);
             m.put("s1", "" + scores[1]);
             m.put("idx", "" + index);
@@ -233,6 +292,7 @@ public class Duel {
             m.put("n", "" + n);
             m.put("bn", "" + baseN);
             m.put("board", "" + board);
+            m.put("sz", "" + size);
             m.put("left", "" + movesLeft);
             m.put("c0", "" + clockMs[0]);
             m.put("c1", "" + clockMs[1]);
@@ -246,7 +306,7 @@ public class Duel {
                 if (res.length() > 0) res.append(';');
                 res.append(r.attacker).append(',').append(r.n).append(',').append(r.attackerWon ? 1 : 0).append(',')
                         .append(r.symbol).append(',').append(r.start).append(',').append(r.moves).append(',')
-                        .append(r.points).append(',').append(enc(r.reason));
+                        .append(r.points).append(',').append(r.size).append(',').append(enc(r.reason));
             }
             m.put("res", res.toString());
             m.put("win", "" + winner);
@@ -283,11 +343,18 @@ public class Duel {
             s.list = m.getOrDefault("list", "");
             s.points = m.getOrDefault("pts", "");
             s.toEnd = "1".equals(m.get("end"));
+            s.noLimit = "1".equals(m.get("nolim"));
+            s.atkBonus = num(m, "ab");
+            s.atkInc = num(m, "ai");
+            s.defBonus = num(m, "db");
+            s.defInc = num(m, "di");
             s.defEngine = !"0".equals(m.get("eng"));
             s.look = num(m, "look");
             s.worth = m.containsKey("worth") ? num(m, "worth") : 1;
             s.agreed[0] = "1".equals(m.get("a0"));
             s.agreed[1] = "1".equals(m.get("a1"));
+            s.atEnd[0] = "1".equals(m.get("e0"));
+            s.atEnd[1] = "1".equals(m.get("e1"));
             s.scores[0] = num(m, "s0");
             s.scores[1] = num(m, "s1");
             s.index = num(m, "idx");
@@ -295,7 +362,8 @@ public class Duel {
             s.attacker = num(m, "att");
             s.n = num(m, "n");
             s.baseN = num(m, "bn");
-            s.board = num(m, "board");
+            s.board = Long.parseLong(m.getOrDefault("board", "-1"));
+            s.size = m.containsKey("sz") ? num(m, "sz") : 4;
             s.movesLeft = num(m, "left");
             s.clockMs[0] = Long.parseLong(m.getOrDefault("c0", "0"));
             s.clockMs[1] = Long.parseLong(m.getOrDefault("c1", "0"));
@@ -307,16 +375,17 @@ public class Duel {
             String res = m.getOrDefault("res", "");
             if (!res.isEmpty()) {
                 for (String r : res.split(";")) {
-                    String[] f = r.split(",", 8);
+                    String[] f = r.split(",", 9);
                     Result x = new Result();
                     x.attacker = Integer.parseInt(f[0]);
                     x.n = Integer.parseInt(f[1]);
                     x.attackerWon = "1".equals(f[2]);
                     x.symbol = f.length > 3 ? Integer.parseInt(f[3]) : 0;
-                    x.start = f.length > 4 ? Integer.parseInt(f[4]) : -1;
+                    x.start = f.length > 4 ? Long.parseLong(f[4]) : -1;
                     x.moves = f.length > 5 ? f[5] : "";
                     x.points = f.length > 6 ? Integer.parseInt(f[6]) : 1;
-                    x.reason = f.length > 7 ? dec(f[7]) : "";
+                    x.size = f.length > 8 ? Integer.parseInt(f[7]) : 4;
+                    x.reason = f.length > 8 ? dec(f[8]) : f.length > 7 ? dec(f[7]) : "";
                     s.results.add(x);
                 }
             }
@@ -346,9 +415,9 @@ public class Duel {
         }
     }
 
-    /** Puzzle length for an attacker with this penalty: the listed length plus the penalty, at most MAX_N. */
-    public static int attackLength(int listed, int penalty) {
-        return Math.min(MAX_N, listed + penalty);
+    /** Puzzle length for an attacker with this penalty: the entry's length plus the penalty, at most its board's maximum. */
+    public static int attackLength(int entry, int penalty) {
+        return Math.min(maxLength(sizeOf(entry)), lengthOf(entry) + penalty);
     }
 
     /** Names travel inside tab-separated messages, so keep them short and free of control characters. */
@@ -359,23 +428,28 @@ public class Duel {
     }
 
     /**
-     * Reads a difficulty list: whole numbers separated by commas, e.g. "1, 1, 2, 2, 3, 3, 3" (spaces optional).
-     * Digits run together ("1122333") are not accepted. Every number must be between 1 and MAX_N.
+     * Reads a difficulty list: entries separated by commas, e.g. "1, 1, 2, #2, #3" (spaces optional). A plain number
+     * is a 4x4 puzzle length (1 to MAX_N); a number after # is a 5x5 one (1 to MAX_N5). Digits run together
+     * ("1122333") are not accepted. Returns the entries as numbers (see FIVE).
      */
     public static int[] parseList(String text) {
         String t = text == null ? "" : text.trim();
         if (t.isEmpty()) throw new IllegalArgumentException("Enter at least one number, e.g. 1, 1, 2, 2, 3, 3, 3.");
-        if (!t.matches("[0-9]+(\\s*,\\s*[0-9]+)*")) {
-            throw new IllegalArgumentException("Separate the numbers with commas, e.g. 1, 1, 2, 2, 3, 3, 3.");
+        if (!t.matches("#?\\s*[0-9]+(\\s*,\\s*#?\\s*[0-9]+)*")) {
+            throw new IllegalArgumentException("Separate the numbers with commas, e.g. 1, 1, 2, 2, 3, 3, 3 (put # before a number "
+                    + "for a 5x5 puzzle, e.g. #3).");
         }
         List<Integer> out = new ArrayList<>();
         for (String tok : t.split("\\s*,\\s*")) {
-            int v = tok.length() > 2 ? 0 : Integer.parseInt(tok);
-            if (v < 1 || v > MAX_N) {
-                throw new IllegalArgumentException("Each number must be from 1 to " + MAX_N
-                        + ", with a comma between numbers, e.g. 1, 1, 2, 2, 3, 3, 3.");
+            boolean five = tok.startsWith("#");
+            String digits = tok.replace("#", "").trim();
+            int max = five ? MAX_N5 : MAX_N;
+            int v = digits.length() > 2 ? 0 : Integer.parseInt(digits);
+            if (v < 1 || v > max) {
+                throw new IllegalArgumentException("4x4 lengths go from 1 to " + MAX_N + " and 5x5 ones (#) from 1 to " + MAX_N5
+                        + ", with a comma between entries, e.g. 1, 1, 2, #2, #3.");
             }
-            out.add(v);
+            out.add(five ? FIVE + v : v);
         }
         int[] a = new int[out.size()];
         for (int i = 0; i < a.length; i++) a[i] = out.get(i);
@@ -425,18 +499,19 @@ public class Duel {
     // =====================================================================
 
     public static class Match {
-        final Boards boards;
+        /** The 4x4 board and the 5x5 board (null if this device doesn't have the 5x5 file). */
+        final Rules four, five;
         final Random rnd;
         public final State s = new State();
         private final List<int[]> plan = new ArrayList<>();      // {attacker, n} per minigame
-        private final Map<Integer, int[]> puzzleCache = new HashMap<>();
-        private final Set<Integer> used = new HashSet<>();
-        private int puzzleStart = -1;
+        private final Set<String> used = new HashSet<>();
+        private long puzzleStart = -1;
         private final StringBuilder moveLog = new StringBuilder();
         private long lastTick;
 
-        public Match(Boards boards, String hostName, Random rnd) {
-            this.boards = boards;
+        public Match(Rules four, Rules five, String hostName, Random rnd) {
+            this.four = four;
+            this.five = five;
             this.rnd = rnd;
             s.names[0] = cleanName(hostName).isEmpty() ? "Host" : cleanName(hostName);
         }
@@ -456,6 +531,7 @@ public class Duel {
         }
 
         private void toLobby(String message) {
+            s.atEnd[0] = s.atEnd[1] = false;
             s.phase = LOBBY;
             s.agreed[0] = s.agreed[1] = false;
             s.running = -1;
@@ -472,6 +548,9 @@ public class Duel {
                     if (!s.guestConnected) return "Wait for the other player to join.";
                     boolean agree = msg.length < 2 || !"0".equals(msg[1]);
                     if (agree && startProblem(s) != null) return startProblem(s);
+                    if (agree && five == null && usesFive(s.list)) {
+                        return "The list has 5x5 puzzles (#), but the host's device doesn't have the 5x5 file (" + Rules.Five.FILE_NAME + ").";
+                    }
                     s.agreed[player] = agree;
                     s.message = s.names[player] + (s.agreed[player] ? " agreed to these settings." : " is not ready.");
                     if (s.agreed[0] && s.agreed[1]) start(now);
@@ -505,6 +584,13 @@ public class Duel {
                 case "LOBBY":
                     if (!OVER.equals(s.phase)) return "The match is still going.";
                     toLobby(s.names[player] + " wants a rematch: agree to the settings to start.");
+                    s.atEnd[1 - player] = true;           // the other player stays on the end screen until they leave it
+                    return null;
+                case "HERE":                                  // that player has left the end screen for the lobby
+                    if (s.atEnd[player]) {
+                        s.atEnd[player] = false;
+                        s.message = s.names[player] + " is back in the lobby.";
+                    }
                     return null;
                 default:
                     return "Unknown action.";
@@ -514,7 +600,8 @@ public class Duel {
         private String settingsKey() {
             return s.baseSec[0] + "/" + s.baseSec[1] + "/" + s.incSec[0] + "/" + s.incSec[1] + "/"
                     + s.penalty[0] + "/" + s.penalty[1] + "/" + s.gapMode + "/" + s.gapSec + "/" + s.list + "/" + s.points + "/"
-                    + s.toEnd + "/" + s.defEngine + "/" + s.look;
+                    + s.toEnd + "/" + s.defEngine + "/" + s.look + "/" + s.noLimit + "/" + s.atkBonus + "/" + s.atkInc + "/"
+                    + s.defBonus + "/" + s.defInc;
         }
 
         private String set(int player, String key, String value) {
@@ -566,6 +653,22 @@ public class Duel {
                     case "toend":
                         s.toEnd = "1".equals(value.trim());
                         break;
+                    case "nolimit":
+                        s.noLimit = "1".equals(value.trim());
+                        break;
+                    case "atkbonus":
+                    case "atkinc":
+                    case "defbonus":
+                    case "definc": {
+                        int v = Integer.parseInt(value.trim());
+                        int max = key.endsWith("bonus") ? MAX_BONUS_SEC : MAX_BONUS_INC;
+                        if (v < 0 || v > max) return "Bonus " + (key.endsWith("bonus") ? "time" : "increment") + " must be from 0 to " + max + " seconds.";
+                        if (key.equals("atkbonus")) s.atkBonus = v;
+                        else if (key.equals("atkinc")) s.atkInc = v;
+                        else if (key.equals("defbonus")) s.defBonus = v;
+                        else s.defInc = v;
+                        break;
+                    }
                     case "engine":
                         s.defEngine = "1".equals(value.trim());
                         break;
@@ -617,19 +720,23 @@ public class Duel {
             }
             int[] p = plan.get(s.index);
             s.attacker = p[0];
-            s.baseN = p[1];
+            s.size = sizeOf(p[1]);
+            s.baseN = lengthOf(p[1]);
             s.worth = p[2];
             s.n = attackLength(p[1], s.penalty[s.attacker]);   // the attacker's penalty makes their puzzle longer
+            Rules r = rules();
             s.xPlayer = rnd.nextInt(2);                   // X and O are drawn at random for every minigame
-            if (puzzles(s.n, s.symbolOf(s.attacker)).length == 0) {
-                s.xPlayer = s.attacker;                   // only X has 11-move puzzles: the attacker gets X
+            if (r.puzzleCount(s.n, s.symbolOf(s.attacker)) == 0) {
+                s.xPlayer = 1 - s.xPlayer;                // only one side has puzzles this long (11 on 4x4: X)
             }
-            s.board = pickPuzzle(s.n, s.symbolOf(s.attacker));
+            s.board = pickPuzzle(r, s.n, s.symbolOf(s.attacker));
             puzzleStart = s.board;
             moveLog.setLength(0);
             s.movesLeft = s.n;
-            s.clockMs[0] = s.baseSec[0] * 1000L;
-            s.clockMs[1] = s.baseSec[1] * 1000L;
+            // Each player's agreed time, plus the bonus for their role in this puzzle
+            int def = 1 - s.attacker;
+            s.clockMs[s.attacker] = (s.baseSec[s.attacker] + s.atkBonus) * 1000L;
+            s.clockMs[def] = (s.baseSec[def] + s.defBonus) * 1000L;
             s.running = -1;
             s.lastFrom = s.lastTo = -1;
             s.next[0] = s.next[1] = false;
@@ -669,31 +776,19 @@ public class Duel {
                     : s.names[s.winner] + " wins the match " + s.scores[s.winner] + "\u2013" + s.scores[1 - s.winner] + "!");
         }
 
-        /** Random position where the given side is to move and wins in exactly n of its own moves. */
-        int pickPuzzle(int n, int symbol) {
-            int[] list = puzzles(n, symbol);
-            if (list.length == 0) throw new IllegalStateException("No puzzles of length " + n);
-            for (int tries = 0; tries < 50; tries++) {
-                int b = list[rnd.nextInt(list.length)];
-                if (used.add(b)) return b;
-            }
-            return list[rnd.nextInt(list.length)];
+        /** The board of the current minigame. */
+        Rules rules() {
+            return s.size == 5 ? five : four;
         }
 
-        int[] puzzles(int n, int symbol) {
-            int key = n * 2 + symbol;
-            int[] cached = puzzleCache.get(key);
-            if (cached != null) return cached;
-            List<Integer> found = new ArrayList<>();
-            for (int i = 0; i < 900900; i++) {
-                if (boards.getDistance(i) == 2 * n - 1 && boards.getTurn(i) == symbol && boards.getResult(i) == symbol + 1) {
-                    found.add(i);
-                }
+        /** Random position where the given side is to move and wins in exactly n of its own moves (not one used already). */
+        long pickPuzzle(Rules r, int n, int symbol) {
+            long b = -1;
+            for (int tries = 0; tries < 50; tries++) {
+                b = r.randomPuzzle(n, symbol, rnd);
+                if (used.add(r.name + ":" + r.number(b))) return b;
             }
-            int[] a = new int[found.size()];
-            for (int i = 0; i < a.length; i++) a[i] = found.get(i);
-            puzzleCache.put(key, a);
-            return a;
+            return b;
         }
 
         /** Advances clocks and countdowns. Call often (the screen does it 10 times a second). */
@@ -729,11 +824,12 @@ public class Duel {
             if (!PLAY.equals(s.phase)) return "Wait for the puzzle to start.";
             tick(now);                                   // charge the clock up to this moment first
             if (!PLAY.equals(s.phase)) return "Time ran out.";
-            int turnSymbol = boards.getTurn(s.board);
+            Rules r = rules();
+            int turnSymbol = r.turn(s.board);
             if (s.playerOfSymbol(turnSymbol) != player) return "It's not your move.";
-            int next = -1;
-            for (int b : boards.findPossibleMoves(s.board)) {
-                int[] mv = boards.moveBetween(s.board, b);
+            long next = -1;
+            for (long b : r.moves(s.board)) {
+                int[] mv = r.moveBetween(s.board, b);
                 if (mv != null && mv[0] == from && mv[1] == to) next = b;
             }
             if (next == -1) return "That move isn't legal.";
@@ -743,10 +839,10 @@ public class Duel {
             s.lastTo = to;
             if (moveLog.length() > 0) moveLog.append('.');
             moveLog.append(from).append('-').append(to);
-            s.clockMs[player] += s.incSec[player] * 1000L;
+            s.clockMs[player] += (s.incSec[player] + (player == s.attacker ? s.atkInc : s.defInc)) * 1000L;
             int attSym = s.symbolOf(s.attacker), defSym = 1 - attSym;
-            int lines = boards.threeInRowStatus(next);
-            boolean stuck = boards.findPossibleMoves(next).length == 0;
+            int lines = r.lineStatus(next);
+            boolean stuck = lines == 0 && r.moves(next).length == 0;
 
             if (player == s.attacker) {
                 s.movesLeft--;
@@ -756,16 +852,16 @@ public class Duel {
                     // No legal moves is a draw, so the attacker hasn't won
                     endMinigame(false, s.names[s.defender()] + " has no legal moves: the game is a draw, so the puzzle isn't solved.");
                 } else if (s.toEnd) {
-                    // Played to the end: only a win, the clock or running out of moves ends it
-                    if (s.movesLeft <= 0) endMinigame(false, s.names[s.attacker] + " ran out of moves.");
+                    // Played to the end: only a win, the clock or running out of moves (unless there's no limit) ends it
+                    if (s.movesLeft <= 0 && !s.noLimit) endMinigame(false, s.names[s.attacker] + " ran out of moves.");
                     else s.running = s.defender();
                 } else {
-                    // The attacker must still be able to force the win within the moves they have left
-                    int result = boards.getResult(next), plies = boards.getDistance(next);
-                    if (result != attSym + 1 || (plies + 1) / 2 > s.movesLeft) {
+                    // The attacker must still be able to force the win: within the moves left, or at all with no limit
+                    int result = r.result(next), plies = r.distance(next);
+                    if (result != attSym + 1 || (!s.noLimit && (plies + 1) / 2 > s.movesLeft)) {
                         String why = result != attSym + 1 ? "that move threw the win away" : "the win can no longer be forced in "
                                 + s.movesLeft + (s.movesLeft == 1 ? " move" : " moves");
-                        endMinigame(false, s.names[s.attacker] + " played " + GameGUI.sq(from) + "-" + GameGUI.sq(to) + ": " + why + ".");
+                        endMinigame(false, s.names[s.attacker] + " played " + r.sq(from) + "-" + r.sq(to) + ": " + why + ".");
                     } else {
                         s.running = s.defender();
                     }
@@ -787,6 +883,7 @@ public class Duel {
             r.attacker = s.attacker;
             r.symbol = s.symbolOf(s.attacker);
             r.start = puzzleStart;
+            r.size = s.size;
             r.moves = moveLog.toString();
             r.n = s.n;
             r.points = s.worth;

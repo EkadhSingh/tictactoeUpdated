@@ -71,6 +71,12 @@ abstract class Rules {
     /** The k-th stored puzzle of this length. */
     abstract long puzzle(int length, long k);
 
+    /** How many puzzles of this length have this side (0 = X, 1 = O) to move. */
+    abstract long puzzleCount(int length, int side);
+
+    /** A random puzzle of this length with this side to move (shown turned or mirrored at random where allowed). */
+    abstract long randomPuzzle(int length, int side, Random rnd);
+
     /** The same position turned or mirrored at random, for variety (only where that keeps the turn). */
     long randomOrientation(long pos, Random rnd) {
         return pos;
@@ -319,6 +325,27 @@ abstract class Rules {
         long puzzle(int length, long k) {
             return list(length)[(int) k];
         }
+
+        private final Map<Integer, int[]> sideLists = new HashMap<>();
+
+        private int[] list(int length, int side) {
+            return sideLists.computeIfAbsent(length * 2 + side, key -> {
+                int[] all = list(length);
+                return Arrays.stream(all).filter(i -> b.getTurn(i) == side).toArray();
+            });
+        }
+
+        @Override
+        long puzzleCount(int length, int side) {
+            return length > 0 && length < counts.length && counts[length] > 0 ? list(length, side).length : 0;
+        }
+
+        @Override
+        long randomPuzzle(int length, int side, Random rnd) {
+            int[] l = list(length, side);
+            if (l.length == 0) throw new IllegalStateException("No " + name + " puzzles of length " + length + " for " + (side == 0 ? "X" : "O"));
+            return l[rnd.nextInt(l.length)];
+        }
     }
 
     // =====================================================================
@@ -326,15 +353,21 @@ abstract class Rules {
     // =====================================================================
 
     /**
-     * Reads solved_5x5_6.bin. Positions are stored once per symmetry class: index = (class of X's pieces) * C(19, 6)
-     * + (rank of O's pieces among the free squares, in the class's standard orientation). This must match
-     * solve.c exactly. One byte per index: 0 draw, 1 not a real position, d + 2 = decided in d plies (odd: the side
-     * to move wins, even: it loses).
+     * The 5x5 game from solved_5x5_6_wins.bin, written by solver/solve.c. Only wins of 3 or more moves are stored
+     * (about 1.9 million positions, as sorted lists per length, a few MB); everything else is worked out:
+     *   win in 1  some move makes three in a row
+     *   win in 2  some move leaves the opponent lost in 2 plies: they can't win at once, they have a move, and every
+     *             move they have lets us make three in a row
+     *   loss      every move leads to a position the opponent wins; the loss takes the longest of those, plus one
+     *   draw      anything else (also: the side to move has no legal move)
+     * solve.c checked this against the full table for all 610 million positions.
      *
-     * A position is a long: bit (square - 1) for X's pieces, and the same bits shifted up by 25 for O's.
+     * Positions are stored once per symmetry class: index = (class of X's pieces) * C(19, 6) + (rank of O's pieces
+     * among the free squares, in the class's standard orientation), exactly as in solve.c. A position here is a long:
+     * bit (square - 1) for X's pieces, and the same bits shifted up by 25 for O's.
      */
     static final class Five extends Rules {
-        static final String FILE_NAME = "solved_5x5_6.bin";
+        static final String FILE_NAME = "solved_5x5_6_wins.bin";
         private final int N, P, S, minLength;
         private final long MASK;
         private final long[][] bin = new long[33][33];
@@ -350,13 +383,19 @@ abstract class Rules {
         private final byte[][] freePos;           // class -> square -> position among free squares
         private final byte[][] freeSq;            // class -> list of free squares
         private final long nIdx;
-        private final byte[] val;
-        private int[][] puzzleLists;              // puzzleLists[n] = indices of wins in n moves (n >= minLength)
-        private final int[] lengths;
+        private final int[] adj;                  // square (0-based) -> bitmask of the squares next to it
+        private final int[] lineMask;             // every line of three as a bitmask
+        private int minStored, maxLen;
+        private long[] counts = new long[0];      // counts[n] = wins in n moves (classes), for every length
+        private int[][] lists = new int[0][];     // lists[n] = sorted indices of wins in n moves, n >= minStored
+        private int[] lengths;
+        private final Random sampler = new Random();
+        /** Worked-out values of recently seen positions (cleared when it gets big). */
+        private final Map<Long, Integer> cache = new HashMap<>();
 
-        /** Loads the 5x5 table (6 pieces each); progress (0..1) is reported while reading. Wins in 1 aren't offered. */
+        /** Loads the 5x5 file (6 pieces each); progress (0..1) is reported while reading. */
         Five(File file, DoubleConsumer progress) throws IOException {
-            this(5, 6, 2, file, progress);
+            this(5, 6, 1, file, progress);
         }
 
         /** Any board the solver can write (used to check this reader against the 4x4 table too). */
@@ -423,60 +462,58 @@ abstract class Rules {
                 }
             }
             nIdx = (long) nClass * no;
-            if (file == null) {                           // indexing only (for tests): no table
-                val = new byte[0];
-                puzzleLists = new int[0][];
+            adj = new int[S];
+            for (int s = 0; s < S; s++) for (int t : neighbours(s + 1)) adj[s] |= 1 << (t - 1);
+            lineMask = new int[lines.length];
+            for (int i = 0; i < lines.length; i++) lineMask[i] = (1 << (lines[i][0] - 1)) | (1 << (lines[i][1] - 1)) | (1 << (lines[i][2] - 1));
+            if (file == null) {                           // indexing only (for tests): no file
                 lengths = new int[0];
                 return;
             }
-
-            try (InputStream in = new BufferedInputStream(new FileInputStream(file), 1 << 20)) {
-                byte[] hdr = new byte[24];
-                readFully(in, hdr, 0, 24);
+            try (DataInputStream in = new DataInputStream(new BufferedInputStream(new FileInputStream(file), 1 << 16))) {
+                byte[] hdr = new byte[20];
+                in.readFully(hdr);
                 java.nio.ByteBuffer bb = java.nio.ByteBuffer.wrap(hdr).order(java.nio.ByteOrder.LITTLE_ENDIAN);
                 int magic = bb.getInt(), hn = bb.getInt(), hp = bb.getInt();
-                bb.getInt();
-                long count = bb.getLong();
-                if (magic != 0x33525754 || hn != N || hp != P || count != nIdx) {
-                    throw new IOException(file + " isn't the solved " + N + "x" + N + " table (" + P + " pieces each) this program expects.");
+                minStored = bb.getInt();
+                maxLen = bb.getInt();
+                if (magic != 0x31575754 || hn != N || hp != P || minStored < 1 || maxLen < minStored || maxLen > 200) {
+                    throw new IOException(file + " isn't the solved " + N + "x" + N + " file (" + P + " pieces each) this program expects.");
                 }
-                val = new byte[(int) nIdx];
-                int chunk = 1 << 22;
-                for (int off = 0; off < val.length; off += chunk) {
-                    readFully(in, val, off, Math.min(chunk, val.length - off));
-                    if (progress != null) progress.accept(0.85 * (off + chunk) / val.length);
-                }
-            }
-            // Puzzle lists: wins in minLength moves or more (one int per stored position)
-            int[] counts = new int[130];
-            for (byte v : val) {
-                int c = v & 0xff, d = c - 2;
-                if (c >= 2 && (d & 1) == 1 && (d + 1) / 2 >= minLength) counts[(d + 1) / 2]++;
-            }
-            if (progress != null) progress.accept(0.92);
-            puzzleLists = new int[130][];
-            int[] fill = new int[130];
-            for (int k = 0; k < 130; k++) puzzleLists[k] = new int[counts[k]];
-            for (int i = 0; i < val.length; i++) {
-                int c = val[i] & 0xff, d = c - 2;
-                if (c >= 2 && (d & 1) == 1 && (d + 1) / 2 >= minLength) {
-                    int len = (d + 1) / 2;
-                    puzzleLists[len][fill[len]++] = i;
+                counts = new long[maxLen + 1];
+                for (int k = 0; k <= maxLen; k++) counts[k] = readLong(in);
+                lists = new int[maxLen + 1][];
+                for (int k = 0; k < minStored; k++) lists[k] = new int[0];
+                for (int k = minStored; k <= maxLen; k++) {
+                    long c = readLong(in);
+                    if (c != counts[k]) throw new IOException(file + " is damaged.");
+                    int[] l = new int[(int) c];
+                    long prev = 0;
+                    for (int i = 0; i < l.length; i++) {
+                        long d = 0;
+                        int shift = 0, bt;
+                        do {
+                            bt = in.readUnsignedByte();
+                            d |= (long) (bt & 0x7f) << shift;
+                            shift += 7;
+                        } while ((bt & 0x80) != 0);
+                        prev = i == 0 ? d : prev + d;
+                        if (prev >= nIdx) throw new IOException(file + " is damaged.");
+                        l[i] = (int) prev;
+                    }
+                    lists[k] = l;
+                    if (progress != null) progress.accept((double) (k - minStored + 1) / (maxLen - minStored + 1));
                 }
             }
             List<Integer> l = new ArrayList<>();
-            for (int k = 0; k < 130; k++) if (counts[k] > 0) l.add(k);
+            for (int k = minLength; k <= maxLen; k++) if (counts[k] > 0) l.add(k);
             lengths = l.stream().mapToInt(Integer::intValue).toArray();
-            if (progress != null) progress.accept(1.0);
         }
 
-        private static void readFully(InputStream in, byte[] b, int off, int len) throws IOException {
-            while (len > 0) {
-                int r = in.read(b, off, len);
-                if (r < 0) throw new EOFException("The 5x5 table file is shorter than it should be.");
-                off += r;
-                len -= r;
-            }
+        private static long readLong(DataInputStream in) throws IOException {
+            long v = 0;
+            for (int i = 0; i < 8; i++) v |= (long) in.readUnsignedByte() << (8 * i);
+            return v;
         }
 
         /** Where the table might be: the working folder, a solver folder, or near the compiled classes. */
@@ -634,7 +671,7 @@ abstract class Rules {
             int ls = lineStatus(pos);
             if (ls == 3) return 3;
             if (ls != 0) return ls;                       // a line on the board: that side has won
-            int c = val[(int) indexOf(xs(pos), os(pos))] & 0xff;
+            int c = code(pos);
             if (c < 2) return 0;
             int mover = turn(pos);
             return ((c - 2) & 1) == 1 ? mover + 1 : 2 - mover;
@@ -643,8 +680,129 @@ abstract class Rules {
         @Override
         int distance(long pos) {
             if (lineStatus(pos) != 0) return 0;
-            int c = val[(int) indexOf(xs(pos), os(pos))] & 0xff;
+            int c = code(pos);
             return c < 2 ? 0 : c - 2;
+        }
+
+        // ---- working out values from the stored wins ----
+        private boolean hasLine(int m) {
+            for (int L : lineMask) if ((m & L) == L) return true;
+            return false;
+        }
+
+        /** Can the side with pieces me (opponent op) make three in a row with one move? */
+        private boolean win1(int me, int op) {
+            int occ = me | op;
+            for (int L : lineMask) {
+                int in = me & L;
+                if (Integer.bitCount(in) != 2) continue;
+                int gap = L & ~in;
+                if ((gap & occ) != 0) continue;
+                if ((adj[Integer.numberOfTrailingZeros(gap)] & me & ~L) != 0) return true;   // a piece from outside steps in
+            }
+            return false;
+        }
+
+        private boolean hasMove(int me, int occ) {
+            int m = me;
+            while (m != 0) {
+                int s = Integer.numberOfTrailingZeros(m);
+                m &= m - 1;
+                if ((adj[s] & ~occ & (int) MASK) != 0) return true;
+            }
+            return false;
+        }
+
+        /** The side to move (me) loses in exactly 2 plies. */
+        private boolean lost2(int me, int op) {
+            int occ = me | op;
+            if (win1(me, op) || !hasMove(me, occ)) return false;
+            int mm = me;
+            while (mm != 0) {
+                int s = Integer.numberOfTrailingZeros(mm);
+                mm &= mm - 1;
+                int free = adj[s] & ~occ;
+                while (free != 0) {
+                    int t = Integer.numberOfTrailingZeros(free);
+                    free &= free - 1;
+                    int m2 = (me & ~(1 << s)) | (1 << t);
+                    if (hasLine(m2) || !win1(op, m2)) return false;
+                }
+            }
+            return true;
+        }
+
+        private boolean win2(int me, int op) {
+            int occ = me | op, mm = me;
+            while (mm != 0) {
+                int s = Integer.numberOfTrailingZeros(mm);
+                mm &= mm - 1;
+                int free = adj[s] & ~occ;
+                while (free != 0) {
+                    int t = Integer.numberOfTrailingZeros(free);
+                    free &= free - 1;
+                    if (lost2(op, (me & ~(1 << s)) | (1 << t))) return true;
+                }
+            }
+            return false;
+        }
+
+        /** Length (moves) of a stored win, or 0. */
+        private int storedLen(int x, int o) {
+            int idx = (int) indexOf(x, o);
+            for (int k = minStored; k <= maxLen; k++) if (Arrays.binarySearch(lists[k], idx) >= 0) return k;
+            return 0;
+        }
+
+        /** Plies to win for the side to move (me), or 0 if it isn't winning. No lines on the board. */
+        private int winDist(int me, int op, boolean meIsX) {
+            if (win1(me, op)) return 1;
+            int s = meIsX ? storedLen(me, op) : storedLen(op, me);
+            if (s > 0) return 2 * s - 1;
+            if (win2(me, op)) return 3;
+            return 0;
+        }
+
+        /** 0 draw, 1 not a real position, d + 2 = decided in d plies (odd: the side to move wins). As in solve.c. */
+        synchronized int code(long pos) {
+            Integer cached = cache.get(pos);
+            if (cached != null) return cached;
+            int x = xs(pos), o = os(pos);
+            boolean xm = turn(pos) == 0;
+            int me = xm ? x : o, op = xm ? o : x, occ = x | o;
+            int result;
+            if (hasLine(me)) result = 1;
+            else if (hasLine(op)) result = 2;
+            else if (!hasMove(me, occ)) result = 0;
+            else {
+                int w = winDist(me, op, xm);
+                if (w > 0) result = w + 2;
+                else {
+                    int worst = -1;
+                    boolean draw = false;
+                    int mm = me;
+                    outer:
+                    while (mm != 0) {
+                        int s = Integer.numberOfTrailingZeros(mm);
+                        mm &= mm - 1;
+                        int free = adj[s] & ~occ;
+                        while (free != 0) {
+                            int t = Integer.numberOfTrailingZeros(free);
+                            free &= free - 1;
+                            int d = winDist(op, (me & ~(1 << s)) | (1 << t), !xm);
+                            if (d == 0) {
+                                draw = true;
+                                break outer;
+                            }
+                            worst = Math.max(worst, d);
+                        }
+                    }
+                    result = draw ? 0 : worst + 1 + 2;
+                }
+            }
+            if (cache.size() > 500_000) cache.clear();
+            cache.put(pos, result);
+            return result;
         }
 
         @Override
@@ -696,12 +854,59 @@ abstract class Rules {
 
         @Override
         long puzzleCount(int length) {
-            return length >= 0 && length < puzzleLists.length ? puzzleLists[length].length : 0;
+            return length >= 0 && length < counts.length ? counts[length] : 0;
+        }
+
+        /**
+         * A puzzle of this length. Stored lengths: the k-th of the list. Wins in 1 and 2 aren't stored: random
+         * positions are tried until one is (about 1 in 3 is a win in 1, about 1 in 50 a win in 2), so k is ignored.
+         */
+        @Override
+        long puzzle(int length, long k) {
+            if (length >= minStored) return decode(lists[length][(int) k]);
+            return sample(length, -1, sampler);
+        }
+
+        private final Map<Integer, int[]> sideLists = new HashMap<>();
+
+        private synchronized int[] storedList(int length, int side) {
+            return sideLists.computeIfAbsent(length * 2 + side,
+                    key -> Arrays.stream(lists[length]).filter(i -> turn(decode(i)) == side).toArray());
         }
 
         @Override
-        long puzzle(int length, long k) {
-            return decode(puzzleLists[length][(int) k]);
+        long puzzleCount(int length, int side) {
+            if (length < 0 || length >= counts.length || counts[length] == 0) return 0;
+            return length >= minStored ? storedList(length, side).length : counts[length];   // short ones: both sides have plenty
+        }
+
+        @Override
+        long randomPuzzle(int length, int side, Random rnd) {
+            if (length < minStored) return randomOrientation(sample(length, side, rnd), rnd);
+            int[] l = storedList(length, side);
+            if (l.length == 0) throw new IllegalStateException("No " + name + " puzzles of length " + length + " for " + (side == 0 ? "X" : "O"));
+            return randomOrientation(decode(l[rnd.nextInt(l.length)]), rnd);
+        }
+
+        /** Random positions until one is a win in exactly this many moves (side -1: either side to move). */
+        private long sample(int length, int side, Random rnd) {
+            int want = 2 * length - 1 + 2;
+            int[] sq = new int[S];
+            for (int tries = 0; tries < 1_000_000; tries++) {
+                for (int i = 0; i < S; i++) sq[i] = i;
+                int x = 0, o = 0;
+                for (int i = 0; i < 2 * P; i++) {
+                    int j = i + rnd.nextInt(S - i);
+                    int t = sq[i];
+                    sq[i] = sq[j];
+                    sq[j] = t;
+                    if (i < P) x |= 1 << sq[i];
+                    else o |= 1 << sq[i];
+                }
+                long pos = (x & MASK) | ((long) o << S);
+                if ((side < 0 || turn(pos) == side) && lineStatus(pos) == 0 && code(pos) == want) return pos;
+            }
+            throw new IllegalStateException("No puzzle of length " + length + " found.");
         }
 
         @Override

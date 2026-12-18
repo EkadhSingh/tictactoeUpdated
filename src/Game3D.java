@@ -5,16 +5,12 @@ import java.util.Random;
 import java.util.function.Consumer;
 
 /**
- * Three (or four) in a Row: the 4x4x4 and 3x3x3 cube games and the flat 7x7 game.
+ * The 7x7 game: a flat board, X against O, 14 pieces each; FOUR in a row (across, down or diagonally) wins.
+ * On your turn you move one of your pieces one cell left/right or up/down into an empty cell. If the player to move
+ * has no legal move, the game is a draw. Played with a look-ahead search (Solver), not a solved table.
  *
- * On your turn you move one of your pieces one cell left/right, forward/back or up/down into an empty cell.
- * You win when 3 pieces of ONE of your colours are in a line, in any of the 13 directions: straight, diagonally
- * across a face, or corner-to-corner through the cube. If the player to move has no legal move, the game is a draw.
- *
- *  - 4x4x4: four colours, 8 pieces each. Red + Blue play against Green + Yellow.
- *  - 3x3x3: X against O, 5 pieces each, with a fixed brick in the centre cell that nothing can enter
- *    (so the 13 lines through the centre can never be completed).
- *  - 7x7: a flat board, X against O, 14 pieces each; you need FOUR in a row (across, down or diagonally).
+ * (This class was written for 3D cube games too, which were removed; Variant still supports layers, several colours
+ * per player and blocked cells, but only GRID7 is used.)
  *
  * Cells are numbered x + n*y + n*n*z (z is always 0 on a flat board), so each colour fits in one 64-bit long.
  * x is the column (A, B, ...), y the row (1, 2, ...) and z the layer (1 = bottom).
@@ -154,40 +150,6 @@ public class Game3D {
     }
 
     /**
-     * 4x4x4 start: three 2x2 rods through the middle of the cube, one between each pair of opposite faces
-     * (every cell with at least two coordinates in the middle two rows): 32 cells, 8 of each colour.
-     * R = red cube, B = blue sphere, G = green spiky ball, Y = yellow tetrahedron.
-     *
-     * The pattern is fully symmetric: reflections of the cube swap Red with Blue and Green with Yellow, swap the
-     * two players (Red with Green, Blue with Yellow), or both, so no colour is better placed than another.
-     * Nobody starts with three in a row, 40 of the 60 touching pairs belong to opposite players, and a deep search
-     * finds no forced win for either side. (The plain 3D checkerboard pattern lets the first player win in 2 moves.)
-     */
-    public static final Variant CUBE4 = new Variant("4x4x4", 4, 4, 3, "RBGY", 2,
-            new String[]{"Red", "Blue", "Green", "Yellow"}, new String[]{"Red + Blue", "Green + Yellow"},
-            new String[][]{
-                    {"....", ".GY.", ".RB.", "...."},   // layer 4 (top)
-                    {".BR.", "BGYR", "YRBG", ".YG."},   // layer 3
-                    {".GY.", "GBRY", "RYGB", ".RB."},   // layer 2
-                    {"....", ".BR.", ".YG.", "...."},   // layer 1 (bottom)
-            }, 20261201L);
-
-    /**
-     * 3x3x3 start: 5 X and 5 O, with a brick (#) in the very centre. Reflecting the cube so that rows and layers
-     * swap places turns every X into an O, so neither side is better placed.
-     * Chosen by search: no line or immediate threat at the start, a deep search (21 moves) finds no forced win for
-     * either side, and computer-vs-computer games are lively and evenly split. (With 6 or 7 pieces each, every
-     * symmetric layout either has a quick forced win or locks up into repetition.)
-     */
-    public static final Variant CUBE3 = new Variant("3x3x3", 3, 3, 3, "XO", 1,
-            new String[]{"X", "O"}, new String[]{"X", "O"},
-            new String[][]{
-                    {"...", "o..", "x.."},   // layer 3 (top)
-                    {"x..", ".#.", "oox"},   // layer 2, brick in the centre
-                    {"o..", "xxo", "..."},   // layer 1 (bottom)
-            }, 20261202L);
-
-    /**
      * 7x7 flat board, four in a row wins. Rows 7, 5, 3 and 1 are full and alternate X and O; rows 6, 4 and 2 are
      * empty. Flipping the board top to bottom swaps every X with an O, so neither side is better placed.
      */
@@ -237,11 +199,6 @@ public class Game3D {
         g.turn = 0;
         g.hash = g.computeHash();
         return g;
-    }
-
-    /** The 4x4x4 starting position. */
-    public static Game3D start() {
-        return start(CUBE4);
     }
 
     public Game3D copy() {

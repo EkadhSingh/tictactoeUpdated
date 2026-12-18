@@ -1,0 +1,140 @@
+# Three in a Row: developer notes
+
+How the project fits together, so changes can be made quickly and safely. Read this before changing anything; update
+it when something here stops being true.
+
+## Running
+
+```
+javac -d out src/*.java          # Java 8 or newer
+java -cp out GameGUI             # the game (Main is an old command-line entry point)
+```
+
+The game looks for its data files in the folder it's run from, in `solver/`, and in folders above the compiled
+classes:
+
+| File | What | Size | In git |
+|---|---|---|---|
+| `boards900900.dat` | 4x4 solved table (written by `Boards` if missing; takes about a second) | 0.5 MB | yes |
+| `solved_5x5_6_wins.bin` | 5x5 solved game, compact format (see below) | 2.5 MB | yes |
+| `solver/solved_5x5_6.bin` | 5x5 full table (one byte per position); only needed to re-check things | 610 MB | no (`.gitignore`) |
+
+Without the 5x5 file, the 5x5 screens explain how to build it, and duels refuse lists with 5x5 (`#`) entries.
+
+## Rules (4x4 and 5x5)
+
+- 4x4: 4 pieces each; 5x5: 6 pieces each. A move is one piece one square up, down, left or right into an empty
+  square. Three in a row (across, down, diagonally) wins.
+- **No legal move = draw** (changed from "loses" in Dec 2026; the save format version was bumped then).
+- Whose turn it is follows from the position: **X moves when the sum of (row + column) over all pieces is even**.
+  Every move changes that parity, so there is no separate turn bit. Swapping X and O doesn't change the parity, so
+  "the same pieces with the other side to move" is the colour-swapped position (`Rules.swapColors`). That is how the
+  Analyzer lets you choose who moves without storing anything extra.
+- Squares are numbered 1..n*n from the top left, row by row; labels are column letter + row counted from the bottom
+  (`A4` is square 1 on 4x4, `A5` on 5x5).
+
+## Source files (`src/`)
+
+| File | What |
+|---|---|
+| `Boards.java` | 4x4 table: 900,900 positions, slots 0-7 piece squares, 8 turn, 9 result, 10 distance (plies). `solve()` is a retrograde solver. Used directly by the Play screen. |
+| `Rules.java` | Board-neutral game layer. Positions are `long`s. `Rules.Four` wraps `Boards` (position = board number). `Rules.Five` reads the compact 5x5 file (position = X bits + O bits << 25) and works values out (see below). Also random puzzles by length and side. |
+| `GameGUI.java` | Window, home screen, navigation. `View` = every display helper for one board (result text, move scoring, best line...). `BoardPanel` draws any board size; also a "placing" mode. `PuzzleScreen` and `AnalyzerScreen` take a `View`, so 4x4 and 5x5 share one implementation. `PlayScreen` (4x4 games). Export/import plumbing (`saveText`, `importFile`, `openDoc`). |
+| `Exports.java` | Text format for export/import (documented at the top of the file) and its parser. |
+| `Duel.java` | Puzzle duel rules: settings, `State` (sent over the network), `Match` (the referee, runs on the host), networking (TCP 47474, UDP discovery 47475). |
+| `DuelScreen.java` | Duel UI: start screen, lobby, advanced settings, play screen, between-puzzles screen, review sidebar, robot test mode. |
+| `Game3D.java`, `Play3DScreen.java` | The 7x7 game (four in a row, 14 pieces each), played with a look-ahead search, not a table. The names are left over from removed 3D cube games. |
+| `Main.java` | Old command-line entry point (prints puzzles). |
+
+## 5x5 storage (compact format)
+
+`solver/solve.c` solves any board up to 5x5 by retrograde analysis. Positions are stored once per symmetry class
+(the 8 rotations/reflections all keep the turn parity on 5x5; on 4x4 only 4 do):
+`index = class(X's pieces) * C(n*n - p, p) + rank(O's pieces among the free squares, in standard orientation)`.
+`Rules.Five` reproduces this indexing exactly (checked against the C code on 200,000 positions).
+
+`solved_5x5_6_wins.bin` stores only **wins of 3 or more moves** (1.9 million positions, sorted per length, delta +
+varint). Everything else is worked out on the fly:
+
+- win in 1: some move makes three in a row;
+- win in 2: some move leaves the opponent lost in 2 plies (no immediate win for them, they have a move, and every
+  move they have lets us make three);
+- loss: every move gives the opponent a win; the length is the longest of those plus one;
+- draw: anything else (including no legal move).
+
+`solve 5 6 - wins=FILE checkderived` re-solves (about 5 minutes on 2 cores, 1.2 GB of memory), writes the compact
+file and checks the worked-out value against the full table for all 610 million positions (it passed: 0
+differences). Puzzles of 1-2 moves are found by trying random positions (about 1 in 3 is a win in 1, 1 in 50 a win
+in 2), so they're instant but not indexed; counts for every length are in the file header.
+
+Building the solver: `clang -O3 -o solver/solve solver/solve.c` (add `-fopenmp` where available for all cores).
+Other modes: `solve N P table.bin` writes the full table; `solve verify N P table.bin` re-checks a full table;
+`solve 4 4 - check.txt` compares with the Java 4x4 table exported as `xmask omask turn result dist` lines.
+
+## Duel
+
+The host runs `Duel.Match` (the referee: puzzles, clocks, move checking) and sends the whole `State` after every
+change (`STATE\t` + URL-encoded `key=value&...`). The guest only sends what its player does. Messages are
+tab-separated lines: `HELLO\tPROTOCOL\tname`, `STATE\t...`, `ERR\t...`, `BYE`, and the intents below. **Bump
+`Duel.PROTOCOL` whenever messages or State keys change**, so mismatched versions are refused at join.
+
+Intents (`Match.handle`): `SET key value` (lobby only; any change cancels both agreements), `AGREE 1|0`,
+`MOVE from to`, `NAME name` (the only thing that doesn't need agreement), `NEXT` (between puzzles), `LOBBY`
+(rematch, from the end screen), `HERE` (left the end screen after the other player went to the lobby).
+
+Phases: `LOBBY -> COUNTDOWN -> PLAY -> RESULT -> ... -> OVER`. Each list entry is played twice, once with each
+player attacking; who attacks first is random. X/O is drawn per minigame (if only one side has puzzles of that
+length, the attacker gets it: 11 moves on 4x4, 12 on 5x5). The match ends early when the trailing player can't
+catch up (by points).
+
+List syntax: `1, 2, #3` (a plain number is a 4x4 length 1-11, `#n` a 5x5 one 1-12). Internally an entry is the
+length, plus `Duel.FIVE` (100) for 5x5; use `isFive`, `lengthOf`, `sizeOf`, `entryText`.
+
+### Adding a duel setting (checklist)
+
+1. `Duel.State`: a field with a sensible default; add it to `encode()` and `decode()`.
+2. `Match.settingsKey()`: include it (so changing it cancels agreements).
+3. `Match.set()`: a `case` that validates and stores it.
+4. Use it in the rules (`nextMinigame`, `move`, `tick`, `endMinigame`...).
+5. `DuelScreen`: a control on the lobby or `buildAdvanced()` that sends `intent("SET", key, value)` unless
+   `updating`; set the control from `st` in `showLobby()` (inside `updating = true`); mention it in
+   `advancedSummaryText()` if it isn't the default.
+6. Bump `Duel.PROTOCOL`. Update this file and `tests/OptCheck.java`.
+
+Current settings: time and increment per player, puzzle list, points per entry, penalty per player, between-minigames
+mode and timer, how a minigame ends (standard / played to the end), no move limit, attacker/defender bonus time and
+increment, defender engine, symbols display.
+
+## Export / import
+
+All screens use the same text format (`Exports.java`). Positions are written **as shown** (after any symbol
+display swap), with the side to move as shown; import swaps X and O underneath if the parity disagrees. Puzzle
+exports can include the moves and wrong tries; Analyzer exports the whole move tree (`(` = alternative move,
+`*` = position on screen); games and duel minigames are straight lines; a duel match holds one block per minigame
+("Minigame N ...") and import asks which one to open in the Analyzer.
+
+## Tests (`tests/`)
+
+Run from the project folder after compiling the game into `out`:
+
+```
+javac -cp out -d out tests/*.java
+solver/solve 4 4 - wins=/tmp/w44.bin                         # compact 4x4 file used by GuiTest
+xvfb-run -a java -cp out GuiTest /tmp/w44.bin                 # on Linux; on a Mac, just: java -cp out GuiTest ...
+java -cp out ExportTest
+java -cp out DuelCheck solved_5x5_6_wins.bin
+java -cp out OptCheck solved_5x5_6_wins.bin
+```
+
+- `GuiTest`: builds the real screens off-screen and drives them: puzzles of every length solved with best moves,
+  Previous/Next, hidden length, Open in Analyzer, placing pieces with the side to move against the parity,
+  impossible positions, Practice as puzzle; on 4x4 and through the 5x5 reader on the 4x4 compact file. Saves
+  screenshots in /tmp/gt.
+- `ExportTest`: export -> import round trips for puzzles (incl. swapped display), Analyzer trees, 4x4 games; bad
+  files are refused.
+- `DuelCheck`: duel referee with mixed 4x4/5x5 lists (every length, puzzle validity, state encoding, missing 5x5
+  file).
+- `OptCheck`: bonus time/increment, no move limit, played to the end, rematch "still on the end screen" tracking.
+
+The owner asked that duels not be playtested by having two processes play full matches; these are unit checks of
+the referee in one process.

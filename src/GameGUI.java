@@ -8,6 +8,9 @@ import java.awt.event.*;
 import java.awt.geom.Line2D;
 import java.awt.geom.Path2D;
 import java.io.BufferedWriter;
+import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
+import java.io.Writer;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
@@ -59,11 +62,6 @@ public class GameGUI extends JFrame {
     AnalyzerScreen analyzerScreen;
     PuzzleScreen puzzle5Screen;
     AnalyzerScreen analyzer5Screen;
-    private final JProgressBar load5Bar = new JProgressBar(0, 1000);
-    private final JLabel load5Label = new JLabel(" ");
-    private boolean loading5;
-    Play3DScreen play3DScreen;
-    Play3DScreen play3x3Screen;
     Play3DScreen play7x7Screen;
     DuelScreen duelScreen;
 
@@ -81,7 +79,9 @@ public class GameGUI extends JFrame {
         new SwingWorker<Boards, Void>() {
             @Override
             protected Boards doInBackground() {
-                return new Boards();
+                Boards b = new Boards();
+                five = loadFive();
+                return b;
             }
 
             @Override
@@ -102,6 +102,7 @@ public class GameGUI extends JFrame {
     GameGUI(Boards solved) {
         super("4x4 Three in a Row");
         boards = solved;
+        five = loadFive();
         add(cardPanel);
         setSize(1100, 740);
         buildScreens();
@@ -115,17 +116,20 @@ public class GameGUI extends JFrame {
         analyzerScreen = new AnalyzerScreen(v4, "Analyzer", "Every move is scored with perfect play. Results count the winner's moves.");
         puzzleScreen.analyzer = analyzerScreen;
         analyzerScreen.puzzles = puzzleScreen;
-        cardPanel.add(createLoading5Screen(), "Loading 5x5");
+        if (five != null) {
+            v5 = new View(five);
+            puzzle5Screen = new PuzzleScreen(v5, "5x5 Puzzles", "5x5 board, 6 pieces each. Find the fastest forced win; "
+                    + "the computer defends as long as it can.");
+            analyzer5Screen = new AnalyzerScreen(v5, "5x5 Analyzer", "5x5 board, 6 pieces each. Every move is scored with perfect play.");
+            puzzle5Screen.analyzer = analyzer5Screen;
+            analyzer5Screen.puzzles = puzzle5Screen;
+            cardPanel.add(puzzle5Screen, "5x5 Puzzles");
+            cardPanel.add(analyzer5Screen, "5x5 Analyzer");
+        }
         cardPanel.add(createHomeScreen(), "Home");
         cardPanel.add(playScreen, "Play");
         cardPanel.add(puzzleScreen, "Puzzles");
         cardPanel.add(analyzerScreen, "Analyzer");
-        play3DScreen = new Play3DScreen(Game3D.CUBE4, header("4x4x4",
-                "Three of one colour in a line wins. Red + Blue against Green + Yellow."));
-        cardPanel.add(play3DScreen, "4x4x4");
-        play3x3Screen = new Play3DScreen(Game3D.CUBE3, header("3x3x3",
-                "X against O. Three in a line wins. The brick in the centre blocks every line through it."));
-        cardPanel.add(play3x3Screen, "3x3x3");
         play7x7Screen = new Play3DScreen(Game3D.GRID7, header("7x7",
                 "X against O on a 7x7 board. Four in a row wins."));
         cardPanel.add(play7x7Screen, "7x7");
@@ -137,7 +141,10 @@ public class GameGUI extends JFrame {
 
     void showScreen(String name) {
         if ((name.equals("5x5 Puzzles") || name.equals("5x5 Analyzer")) && five == null) {
-            load5x5(name);
+            JOptionPane.showMessageDialog(this, "The solved 5x5 file (" + Rules.Five.FILE_NAME + ") wasn't found.\n\n"
+                    + "It belongs in the project folder (it's in the repository). To rebuild it:\n"
+                    + "    clang -O3 -o solver/solve solver/solve.c\n"
+                    + "    solver/solve 5 6 - wins=" + Rules.Five.FILE_NAME, "5x5", JOptionPane.INFORMATION_MESSAGE);
             return;
         }
         if (name.equals("Puzzles") && puzzleScreen.startBoard == -1) {
@@ -434,6 +441,120 @@ public class GameGUI extends JFrame {
     }
 
     // =====================================================================
+    // Export and import (file format in Exports.java)
+    // =====================================================================
+
+    /** The position as shown on screen: the stored one, with X and O swapped back if the display swaps them. */
+    static long shownOf(Rules r, long stored, boolean swap) {
+        return swap ? r.swapColors(stored) : stored;
+    }
+
+    /**
+     * The stored position for pieces as shown with this side to move: if the parity gives the other side the move,
+     * X and O are swapped (and should then be shown swapped).
+     */
+    static long storedOf(Rules r, int[] pieces, int toMove) {
+        long shown = r.fromPieces(pieces);
+        return r.turn(shown) == toMove ? shown : r.swapColors(shown);
+    }
+
+    /** Asks "start only or everything?" Returns 0 (start only), 1 (everything) or -1 (cancelled). */
+    static int askHowMuch(Component parent, String what, String everything) {
+        Object[] options = {"Starting position only", everything, "Cancel"};
+        int c = JOptionPane.showOptionDialog(parent, "What should the exported " + what + " include?", "Export",
+                JOptionPane.DEFAULT_OPTION, JOptionPane.QUESTION_MESSAGE, null, options, options[1]);
+        return c == 0 || c == 1 ? c : -1;
+    }
+
+    /** Saves text to a file the player picks. */
+    void saveText(Component parent, String suggestedName, String text) {
+        JFileChooser chooser = new JFileChooser();
+        chooser.setSelectedFile(new File(suggestedName));
+        if (chooser.showSaveDialog(parent) != JFileChooser.APPROVE_OPTION) return;
+        File file = chooser.getSelectedFile();
+        try (Writer w = new OutputStreamWriter(new FileOutputStream(file), java.nio.charset.StandardCharsets.UTF_8)) {
+            w.write(text);
+            JOptionPane.showMessageDialog(parent, "Saved to\n" + file.getAbsolutePath(), "Export", JOptionPane.INFORMATION_MESSAGE);
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(parent, "Could not save: " + ex.getMessage(), "Export", JOptionPane.ERROR_MESSAGE);
+        }
+    }
+
+    /** Opens an exported file and shows it where it belongs: Puzzles, Analyzer or Play (duels open in the Analyzer). */
+    void importFile(Component parent) {
+        JFileChooser chooser = new JFileChooser();
+        if (chooser.showOpenDialog(parent) != JFileChooser.APPROVE_OPTION) return;
+        try {
+            String text = new String(java.nio.file.Files.readAllBytes(chooser.getSelectedFile().toPath()), java.nio.charset.StandardCharsets.UTF_8);
+            openDoc(parent, Exports.parse(text));
+        } catch (IOException ex) {
+            JOptionPane.showMessageDialog(parent, "Could not read the file: " + ex.getMessage(), "Import", JOptionPane.ERROR_MESSAGE);
+        } catch (IllegalArgumentException | IllegalStateException ex) {
+            JOptionPane.showMessageDialog(parent, ex.getMessage(), "Import", JOptionPane.WARNING_MESSAGE);
+        }
+    }
+
+    void openDoc(Component parent, Exports.Doc d) {
+        if (d.size == 5 && five == null) throw new IllegalStateException("This is a 5x5 file, but the 5x5 file (" + Rules.Five.FILE_NAME + ") isn't here.");
+        if (d.type.equals("duel match")) {
+            if (d.minigames.isEmpty()) throw new IllegalArgumentException("The match file has no minigames.");
+            String[] names = new String[d.minigames.size()];
+            for (int i = 0; i < names.length; i++) names[i] = d.minigames.get(i).heading;
+            Object pick = JOptionPane.showInputDialog(parent, "Which minigame should open in the Analyzer?", "Import duel match",
+                    JOptionPane.QUESTION_MESSAGE, null, names, names[0]);
+            if (pick == null) return;
+            openDoc(parent, d.minigames.get(Arrays.asList(names).indexOf(pick)));
+            return;
+        }
+        if (d.pieces == null || d.toMove < 0) throw new IllegalArgumentException("The file has no position (\"Pieces\" and \"To move\" lines).");
+        switch (d.type) {
+            case "puzzle": {
+                PuzzleScreen ps = d.size == 5 ? puzzle5Screen : puzzleScreen;
+                ps.importDoc(d);
+                showScreen(ps.screenName);
+                break;
+            }
+            case "game":
+                if (d.size != 4) throw new IllegalArgumentException("Games are only played on 4x4.");
+                playScreen.importDoc(d);
+                showScreen("Play");
+                break;
+            case "analyzer":
+            case "duel minigame": {
+                AnalyzerScreen an = d.size == 5 ? analyzer5Screen : analyzerScreen;
+                an.importDoc(d);
+                showScreen(an.screenName);
+                break;
+            }
+            default:
+                throw new IllegalArgumentException("Unknown kind of export: \"" + d.type + "\".");
+        }
+    }
+
+    /** Replays the main line of moves (from the start, following the first move each time) on a stored position. */
+    static List<Long> mainLine(Rules r, long start, Exports.Doc d) {
+        List<Long> line = new ArrayList<>();
+        line.add(start);
+        int last = -1;
+        long pos = start;
+        for (int i = 0; i < d.moves.size(); i++) {
+            Exports.Move m = d.moves.get(i);
+            if (m.parent != last) continue;
+            pos = legalMove(r, pos, m.from, m.to);
+            line.add(pos);
+            last = i;
+        }
+        return line;
+    }
+
+    /** The position after this move, or IllegalArgumentException if it isn't legal there. */
+    static long legalMove(Rules r, long pos, int from, int to) {
+        long next = r.apply(pos, from, to);
+        for (long m : r.moves(pos)) if (m == next) return next;
+        throw new IllegalArgumentException("The move " + r.sq(from) + "-" + r.sq(to) + " in the file isn't legal in its position.");
+    }
+
+    // =====================================================================
     // Shared UI pieces
     // =====================================================================
 
@@ -463,91 +584,16 @@ public class GameGUI extends JFrame {
         return panel;
     }
 
-    private JPanel createLoading5Screen() {
-        JPanel panel = new JPanel(new GridBagLayout());
-        panel.setBackground(BG);
-        JPanel box = new JPanel();
-        box.setOpaque(false);
-        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        JLabel title = new JLabel("5x5 Three in a Row");
-        title.setFont(new Font("SansSerif", Font.BOLD, 32));
-        title.setForeground(ACCENT);
-        title.setAlignmentX(CENTER_ALIGNMENT);
-        load5Label.setFont(BODY_FONT);
-        load5Label.setAlignmentX(CENTER_ALIGNMENT);
-        load5Bar.setMaximumSize(new Dimension(360, 18));
-        load5Bar.setAlignmentX(CENTER_ALIGNMENT);
-        box.add(title);
-        box.add(Box.createVerticalStrut(18));
-        box.add(load5Label);
-        box.add(Box.createVerticalStrut(12));
-        box.add(load5Bar);
-        panel.add(box);
-        return panel;
-    }
-
-    /**
-     * Loads the solved 5x5 table (solver/solved_5x5_6.bin, about 610 MB) the first time a 5x5 screen is opened,
-     * then builds the 5x5 Puzzles and Analyzer screens and opens the one asked for.
-     */
-    private void load5x5(String target) {
-        if (loading5) {
-            cards.show(cardPanel, "Loading 5x5");
-            return;
+    /** The solved 5x5 file (a few MB), or null if it isn't there or can't be read (5x5 screens then explain). */
+    static Rules.Five loadFive() {
+        File f = Rules.Five.find();
+        if (f == null) return null;
+        try {
+            return new Rules.Five(f, null);
+        } catch (IOException ex) {
+            System.err.println("Could not read " + f + ": " + ex.getMessage());
+            return null;
         }
-        File file = Rules.Five.find();
-        if (file == null) {
-            JOptionPane.showMessageDialog(this, "The solved 5x5 table (" + Rules.Five.FILE_NAME + ") wasn't found.\n\n"
-                    + "Put it in the project's solver folder (or the folder you run the game from). To build it:\n"
-                    + "    clang -O3 -o solver/solve solver/solve.c\n"
-                    + "    solver/solve 5 6 solver/" + Rules.Five.FILE_NAME, "5x5", JOptionPane.INFORMATION_MESSAGE);
-            return;
-        }
-        loading5 = true;
-        load5Label.setText("Loading the solved 5x5 positions from " + file.getName() + "\u2026");
-        load5Bar.setValue(0);
-        cards.show(cardPanel, "Loading 5x5");
-        new SwingWorker<Rules.Five, Double>() {
-            @Override
-            protected Rules.Five doInBackground() throws IOException {
-                return new Rules.Five(file, this::publish);
-            }
-
-            @Override
-            protected void process(List<Double> chunks) {
-                load5Bar.setValue((int) (1000 * chunks.get(chunks.size() - 1)));
-            }
-
-            @Override
-            protected void done() {
-                loading5 = false;
-                try {
-                    five = get();
-                } catch (Exception ex) {
-                    Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
-                    String msg = cause instanceof OutOfMemoryError
-                            ? "There isn't enough memory for the 5x5 table (it needs about 700 MB).\n"
-                            + "Start the game with more memory, e.g.:  java -Xmx2g -cp out GameGUI"
-                            : "Could not load the 5x5 table:\n" + cause.getMessage();
-                    JOptionPane.showMessageDialog(GameGUI.this, msg, "5x5", JOptionPane.ERROR_MESSAGE);
-                    showScreen("Home");
-                    return;
-                }
-                v5 = new View(five);
-                puzzle5Screen = new PuzzleScreen(v5, "5x5 Puzzles", "5x5 board, 6 pieces each. Find the fastest forced win; "
-                        + "the computer defends as long as it can.");
-                analyzer5Screen = new AnalyzerScreen(v5, "5x5 Analyzer", "5x5 board, 6 pieces each. Every move is scored with perfect play.");
-                puzzle5Screen.analyzer = analyzer5Screen;
-                analyzer5Screen.puzzles = puzzle5Screen;
-                cardPanel.add(puzzle5Screen, "5x5 Puzzles");
-                cardPanel.add(analyzer5Screen, "5x5 Analyzer");
-                showScreen(target);
-            }
-
-            private void publish(double p) {
-                super.publish(p);
-            }
-        }.execute();
     }
 
     private JPanel createHomeScreen() {
@@ -574,29 +620,25 @@ public class GameGUI extends JFrame {
         top.add(rules);
         panel.add(top, BorderLayout.NORTH);
 
-        // Top row: the 4x4 board. Bottom row: the other games (3D cubes and the 7x7 board).
+        // Top row: the 4x4 board. Bottom row: the 5x5 board and the 7x7 game.
         JPanel boardRow = new JPanel(new GridLayout(1, 4, 20, 0));
         boardRow.setOpaque(false);
         boardRow.setPreferredSize(new Dimension(960, 170));      // must fit the window (1100 wide, minus margins)
         boardRow.add(menuCard("Play", "Play a game from the starting position, against a friend or the computer.",
                 new Color(38, 78, 140), () -> showScreen("Play")));
-        boardRow.add(menuCard("Puzzles", "Solve \"win in N moves\" puzzles generated from the solved game, or export them.",
+        boardRow.add(menuCard("Puzzles", "Solve \"win in N moves\" puzzles from the solved game. Export and import them.",
                 new Color(46, 110, 92), () -> showScreen("Puzzles")));
         boardRow.add(menuCard("Analyzer", "Set up any position and see the result of every move with perfect play.",
                 new Color(120, 70, 40), () -> showScreen("Analyzer")));
         boardRow.add(menuCard("Duel", "Two players on two devices take turns attacking and defending timed puzzles.",
                 new Color(170, 90, 30), () -> showScreen("Duel")));
-        JPanel cubeRow = new JPanel(new GridLayout(1, 5, 16, 0));
+        JPanel cubeRow = new JPanel(new GridLayout(1, 3, 20, 0));
         cubeRow.setOpaque(false);
-        cubeRow.setPreferredSize(new Dimension(960, 170));
+        cubeRow.setPreferredSize(new Dimension(720, 170));
         cubeRow.add(menuCard("5x5 Puzzles", "6 pieces each on a 5x5 board: forced-win puzzles from the solved game.",
                 new Color(46, 120, 60), () -> showScreen("5x5 Puzzles")));
         cubeRow.add(menuCard("5x5 Analyzer", "Place any 5x5 position and see every move scored with perfect play.",
                 new Color(140, 96, 30), () -> showScreen("5x5 Analyzer")));
-        cubeRow.add(menuCard("4x4x4", "3D: four colours, two each, in a rotatable cube. With a look-ahead solver.",
-                new Color(92, 62, 140), () -> showScreen("4x4x4")));
-        cubeRow.add(menuCard("3x3x3", "3D: X against O around a brick in the centre. With a look-ahead solver.",
-                new Color(140, 62, 98), () -> showScreen("3x3x3")));
         cubeRow.add(menuCard("7x7", "A bigger flat board: X against O, four in a row wins. With a look-ahead solver.",
                 new Color(40, 110, 130), () -> showScreen("7x7")));
         JPanel centered = new JPanel(new GridBagLayout());
@@ -663,7 +705,7 @@ public class GameGUI extends JFrame {
         panel.add(text, BorderLayout.CENTER);
         JPanel nav = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 4));
         nav.setOpaque(false);
-        for (String name : new String[]{"Home", "Play", "Puzzles", "Analyzer", "Duel", "5x5 Puzzles", "5x5 Analyzer", "4x4x4", "3x3x3", "7x7"}) {
+        for (String name : new String[]{"Home", "Play", "Puzzles", "Analyzer", "Duel", "5x5 Puzzles", "5x5 Analyzer", "7x7"}) {
             JButton b = new JButton(name);
             b.setFocusPainted(false);
             b.setMargin(new Insets(2, 6, 2, 6));
@@ -1104,12 +1146,14 @@ public class GameGUI extends JFrame {
             opp.add(oppLabel, BorderLayout.WEST);
             opp.add(opponent, BorderLayout.CENTER);
             addRow(side, opp);
-            JPanel buttons = new JPanel(new GridLayout(2, 2, 6, 6));
+            JPanel buttons = new JPanel(new GridLayout(3, 2, 6, 6));
             buttons.setOpaque(false);
             buttons.add(button("New game", this::newGame));
             buttons.add(button("Analyze this game", this::analyze));
             buttons.add(undoButton);
             buttons.add(redoButton);
+            buttons.add(button("Export game\u2026", this::export));
+            buttons.add(button("Import\u2026", () -> importFile(this)));
             addRow(side, buttons);
             showEval.setOpaque(false);
             showEval.setFont(BODY_FONT);
@@ -1151,6 +1195,43 @@ public class GameGUI extends JFrame {
 
         int current() {
             return history.get(index);
+        }
+
+        /** Exports the whole game: the start, every move, and which position is on screen. */
+        void export() {
+            saveText(this, "game-4x4.txt", exportText());
+        }
+
+        String exportText() {
+            StringBuilder sb = new StringBuilder(Exports.header("game", 4));
+            sb.append(Exports.position(four, history.get(0), four.turn(history.get(0))));
+            sb.append("Opponent: ").append(opponent.getSelectedItem()).append('\n');
+            String over = overText();
+            if (over != null) sb.append("Result: ").append(over).append('\n');
+            sb.append("Saved: whole history\n");
+            if (history.size() > 1) {
+                sb.append("Moves (\"*\" marks the position on screen):\n");
+                for (int k = 1; k < history.size(); k++) {
+                    int[] mv = boards.moveBetween(history.get(k - 1), history.get(k));
+                    sb.append(Exports.moveLine(four, 0, false, k, boards.getTurn(history.get(k - 1)), mv[0], mv[1], k == index));
+                }
+            }
+            return sb.toString();
+        }
+
+        /** Loads an exported game (or the main line of another export) as a two-player game. */
+        void importDoc(Exports.Doc d) {
+            long start = storedOf(four, d.pieces, d.toMove);
+            List<Long> line = mainLine(four, start, d);
+            stopComputer();
+            opponent.setSelectedIndex(0);                 // so the computer doesn't move by itself in the loaded game
+            history.clear();
+            for (long b : line) history.add((int) b);
+            int cur = d.currentMove();
+            int depth = 0;
+            for (int i = cur; i >= 0; i = d.moves.get(i).parent) depth++;
+            index = Math.min(depth, history.size() - 1);
+            refresh();
         }
 
         void newGame() {
@@ -1327,6 +1408,8 @@ public class GameGUI extends JFrame {
         final JComboBox<String> lookBox = new JComboBox<>(new String[]{"Default symbol", "Always X", "Always O"});
         /** The current puzzle is shown with X and O swapped (pieces, colours and text). */
         boolean swap;
+        /** Wrong moves tried in this attempt: {before move number, from, to, kind (1 slower win, 0 draw, -1 loss)}. */
+        final List<int[]> wrongTries = new ArrayList<>();
 
         PuzzleScreen(View view, String screenName, String subtitle) {
             super(new BorderLayout());
@@ -1413,7 +1496,8 @@ public class GameGUI extends JFrame {
             buttons.add(button("Hint", this::hint));
             buttons.add(button("Show solution", this::showSolution));
             buttons.add(button("Open in Analyzer", this::openInAnalyzer));
-            buttons.add(button("Export puzzles\u2026", this::export));
+            buttons.add(button("Export\u2026", this::export));
+            buttons.add(button("Import\u2026", () -> importFile(this)));
             addRow(side, buttons);
             addRow(side, statsLabel);
             solutionArea.setEditable(false);
@@ -1539,6 +1623,7 @@ public class GameGUI extends JFrame {
             hidden = hideLength && !isCustom;
             line.clear();
             line.add(board);
+            wrongTries.clear();
             previousButton.setEnabled(historyPos > 0);
             nextButton.setEnabled(historyPos >= 0 && historyPos < history.size() - 1);
             solverSide = rules.turn(board);
@@ -1557,7 +1642,7 @@ public class GameGUI extends JFrame {
                     : side(solverSide, swap) + " to move and win in " + length + (length == 1 ? " move" : " moves"), sideColor(solverSide, swap));
             String of = " \u2014 one of " + String.format("%,d", rules.puzzleCount(length)) + " of this length"
                     + (rules.n == 4 ? "" : " (turns and mirror images counted once)");
-            setWrapped(infoLabel, custom ? "Custom puzzle from the Analyzer"
+            setWrapped(infoLabel, custom ? "Custom puzzle (from the Analyzer or a file)"
                     : hidden ? "Random-length puzzle: find the fastest win. The length is shown once you solve it."
                     : v.numberText(board) + of, DRAW);
             setWrapped(feedbackLabel, "Your move. Find the fastest way to get three in a row.", Color.DARK_GRAY);
@@ -1610,6 +1695,7 @@ public class GameGUI extends JFrame {
                 replyTimer.start();
             } else {
                 mistakes++;
+                wrongTries.add(new int[]{line.size(), from, to, eval.kind});
                 boardPanel.badMove = new int[]{from, to};
                 String m = v.sq(from) + "-" + v.sq(to);
                 String msg;
@@ -1675,64 +1761,87 @@ public class GameGUI extends JFrame {
             showScreen(analyzer.screenName);
         }
 
-        /** Saves every puzzle of the length in the box as CSV (in the background, with a progress window). */
+        /** Exports this puzzle: its starting position, or that plus the moves played and the wrong tries. */
         void export() {
-            int n = selectedLength();                     // always the length chosen in the box (never a hidden one)
-            long count = rules.puzzleCount(n);
-            if (count == 0) return;
-            if (count > 200_000 && JOptionPane.showConfirmDialog(this, "There are " + String.format("%,d", count)
-                    + " puzzles of this length. Writing them all, each with its solution, can take a long time and make a "
-                    + "large file. Go ahead?", "Export", JOptionPane.YES_NO_OPTION) != JOptionPane.YES_OPTION) return;
-            JFileChooser chooser = new JFileChooser();
-            chooser.setSelectedFile(new File("puzzles-" + rules.name + "-win-in-" + n + ".csv"));
-            if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) return;
-            File file = chooser.getSelectedFile();
-            ProgressMonitor monitor = new ProgressMonitor(this, "Exporting " + String.format("%,d", count) + " puzzles", "", 0, 1000);
-            new SwingWorker<Long, Long>() {
-                @Override
-                protected Long doInBackground() throws IOException {
-                    long written = 0;
-                    try (PrintWriter out = new PrintWriter(new BufferedWriter(new FileWriter(file)))) {
-                        out.println((rules.n == 4 ? "board" : "position") + ",x_pieces,o_pieces,to_move,win_in_moves,correct_first_moves,solution");
-                        for (long k = 0; k < count; k++) {
-                            if (monitor.isCanceled()) break;
-                            long b = rules.puzzle(n, k);
-                            int[] p = rules.pieces(b);
-                            StringBuilder xs = new StringBuilder(), os = new StringBuilder(), firsts = new StringBuilder();
-                            for (int i = 0; i < rules.p; i++) xs.append(i > 0 ? " " : "").append(v.sq(p[i]));
-                            for (int i = rules.p; i < 2 * rules.p; i++) os.append(i > rules.p ? " " : "").append(v.sq(p[i]));
-                            for (MoveEval e : v.optimalWinningMoves(b)) {
-                                if (firsts.length() > 0) firsts.append(' ');
-                                firsts.append(v.sq(e.from)).append('-').append(v.sq(e.to));
-                            }
-                            out.println(rules.number(b) + "," + xs + "," + os + "," + side(rules.turn(b)) + "," + (rules.distance(b) + 1) / 2
-                                    + "," + firsts + "," + v.lineText(b, v.principalVariation(b, 64), false).replace("\n", "    "));
-                            written++;
-                            if ((k & 1023) == 0) publish(k);
+            if (current == -1) return;
+            int how = askHowMuch(this, "puzzle", "Whole history (moves and wrong tries)");
+            if (how < 0) return;
+            saveText(this, "puzzle-" + rules.name + "-" + rules.number(startBoard) + ".txt", exportText(how == 1));
+        }
+
+        String exportText(boolean whole) {
+            int how = whole ? 1 : 0;
+            StringBuilder sb = new StringBuilder(Exports.header("puzzle", rules.n));
+            sb.append(Exports.position(rules, shownOf(rules, startBoard, swap), rules.turn(startBoard) ^ (swap ? 1 : 0)));
+            sb.append("Win in: ").append(hidden ? "hidden" : length + (length == 1 ? " move" : " moves")).append('\n');
+            sb.append("Saved: ").append(how == 0 ? "start only" : "whole history").append('\n');
+            if (how == 1) {
+                sb.append("Solved: ").append(solved ? "yes" : "no").append(revealed ? " (solution shown)" : "").append('\n');
+                sb.append("Moves:\n");
+                for (int k = 1; k < line.size(); k++) {
+                    int[] mv = rules.moveBetween(line.get(k - 1), line.get(k));
+                    sb.append(Exports.moveLine(rules, 0, false, k, rules.turn(line.get(k - 1)) ^ (swap ? 1 : 0), mv[0], mv[1], false));
+                }
+                if (!wrongTries.isEmpty()) {
+                    sb.append("Wrong tries:\n");
+                    int before = -1;
+                    for (int[] w : wrongTries) {
+                        String item = side(solverSide, swap) + " " + v.sq(w[1]) + "-" + v.sq(w[2])
+                                + " (" + (w[3] == 1 ? "slower win" : w[3] == 0 ? "draw" : "loses") + ")";
+                        if (w[0] != before) {
+                            if (before != -1) sb.append('\n');
+                            sb.append("Before move ").append(w[0]).append(": ").append(item);
+                            before = w[0];
+                        } else {
+                            sb.append(", ").append(item);
                         }
                     }
-                    return written;
+                    sb.append('\n');
                 }
+            }
+            return sb.toString();
+        }
 
-                @Override
-                protected void process(List<Long> chunks) {
-                    long k = chunks.get(chunks.size() - 1);
-                    monitor.setProgress((int) (1000 * k / count));
-                    monitor.setNote(String.format("%,d of %,d", k, count));
-                }
-
-                @Override
-                protected void done() {
-                    monitor.close();
-                    try {
-                        long written = get();
-                        JOptionPane.showMessageDialog(PuzzleScreen.this, "Saved " + String.format("%,d", written) + " puzzles to\n"
-                                + file.getAbsolutePath(), "Export", JOptionPane.INFORMATION_MESSAGE);
-                    } catch (Exception ex) {
-                        JOptionPane.showMessageDialog(PuzzleScreen.this, "Could not save: " + ex.getMessage(), "Export", JOptionPane.ERROR_MESSAGE);
-                    }
-                }
-            }.execute();
+        /** Loads an exported puzzle; with its history, the moves are replayed and the wrong tries counted. */
+        void importDoc(Exports.Doc d) {
+            long start = storedOf(rules, d.pieces, d.toMove);
+            if (rules.lineStatus(start) != 0 || rules.result(start) != rules.turn(start) + 1) {
+                throw new IllegalArgumentException("That position isn't a puzzle: " + v.resultText(start, false) + ".");
+            }
+            List<Long> played = mainLine(rules, start, d);  // checks every move before anything changes
+            load(start, true, false);
+            if (d.startOnly || played.size() == 1) return;
+            for (int k = 1; k < played.size(); k++) line.add(played.get(k));
+            current = played.get(played.size() - 1);
+            for (Exports.WrongTry w : d.wrong) wrongTries.add(new int[]{w.before, w.from, w.to, w.verdict.startsWith("slower") ? 1 : w.verdict.startsWith("draw") ? 0 : -1});
+            mistakes = wrongTries.size();
+            boardPanel.setBoard(current);
+            boardPanel.lastMove = rules.moveBetween(played.get(played.size() - 2), current);
+            boardPanel.winLine = v.winningSquares(current);
+            if (v.gameOverText(current, false) != null) {
+                solved = true;
+                setWrapped(feedbackLabel, "Imported: solved. " + v.gameOverText(current, swap), WIN);
+            } else if (rules.turn(current) != solverSide) {
+                setWrapped(feedbackLabel, "Imported with " + (played.size() - 1) + " moves played. It's "
+                        + side(1 - solverSide, swap) + "'s reply: press Restart to start over.", Color.DARK_GRAY);
+                waiting = true;
+                replyTimer = new javax.swing.Timer(650, e -> {
+                    replyTimer = null;
+                    long reply = v.bestMove(current, true);
+                    boardPanel.lastMove = rules.moveBetween(current, reply);
+                    current = reply;
+                    line.add(current);
+                    waiting = false;
+                    boardPanel.setBoard(current);
+                    boardPanel.winLine = v.winningSquares(current);
+                    setWrapped(feedbackLabel, "Your move.", Color.DARK_GRAY);
+                });
+                replyTimer.setRepeats(false);
+                replyTimer.start();
+            } else {
+                setWrapped(feedbackLabel, "Imported with " + (played.size() - 1) + " moves played and " + mistakes
+                        + (mistakes == 1 ? " wrong try" : " wrong tries") + ". Your move.", Color.DARK_GRAY);
+            }
         }
 
         void stopReply() {
@@ -1827,6 +1936,9 @@ public class GameGUI extends JFrame {
             nav.add(button(">|", this::last));
             nav.add(Box.createHorizontalStrut(12));
             nav.add(button("Play best move", this::playBest));
+            nav.add(Box.createHorizontalStrut(12));
+            nav.add(button("Export\u2026", this::export));
+            nav.add(button("Import\u2026", () -> importFile(this)));
             center.add(nav, BorderLayout.SOUTH);
             add(center, BorderLayout.CENTER);
 
@@ -2266,8 +2378,77 @@ public class GameGUI extends JFrame {
                         + "This position: " + v.resultText(b, swapBox.isSelected()) + ".", "Practice as puzzle", JOptionPane.INFORMATION_MESSAGE);
                 return;
             }
+            int len = (rules.distance(b) + 1) / 2, shortest = rules.puzzleLengths()[0];
+            if (len < shortest) {                         // 5x5 has no 1-move puzzles
+                JOptionPane.showMessageDialog(this, "This is a win in " + len + (len == 1 ? " move" : " moves") + ". Puzzles on this board "
+                        + "start at " + shortest + " moves.", "Practice as puzzle", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
             puzzles.load(b, true);
             showScreen(puzzles.screenName);
+        }
+
+        // ----- export / import -----
+        /** Exports the starting position, or that plus every move and branch explored (and which position is shown). */
+        void export() {
+            int how = askHowMuch(this, "analysis", "Whole move tree");
+            if (how < 0) return;
+            saveText(this, "analysis-" + rules.name + "-" + rules.number(root.board) + ".txt", exportText(how == 1));
+        }
+
+        String exportText(boolean whole) {
+            int how = whole ? 1 : 0;
+            boolean sw = swapBox.isSelected();
+            StringBuilder sb = new StringBuilder(Exports.header("analyzer", rules.n));
+            sb.append(Exports.position(rules, displayed(root.board), rules.turn(root.board) ^ (sw ? 1 : 0)));
+            sb.append("Saved: ").append(how == 0 ? "start only" : "whole move tree").append('\n');
+            if (how == 1 && !root.children.isEmpty()) {
+                sb.append("Moves (\"(\" starts a different move from the same position, \"*\" marks the position on screen):\n");
+                writeVariation(sb, main(root), 0, false, sw);
+            }
+            return sb.toString();
+        }
+
+        private Node main(Node n) {
+            return n.lastChild != null ? n.lastChild : n.children.isEmpty() ? null : n.children.get(0);
+        }
+
+        /** Writes a line of play from `first`; alternatives to each main move follow it, one level deeper. */
+        private void writeVariation(StringBuilder sb, Node first, int level, boolean branch, boolean sw) {
+            Node n = first;
+            boolean firstLine = true;
+            while (n != null) {
+                sb.append(Exports.moveLine(rules, level, branch && firstLine, n.depth(), rules.turn(n.parent.board) ^ (sw ? 1 : 0),
+                        n.from, n.to, n == current));
+                if (!(branch && firstLine)) {
+                    for (Node sib : n.parent.children) if (sib != n) writeVariation(sb, sib, level + 1, true, sw);
+                }
+                firstLine = false;
+                n = main(n);
+            }
+        }
+
+        /** Loads an exported analysis (or a game or duel minigame): the position, every move and branch, and the position on screen. */
+        void importDoc(Exports.Doc d) {
+            long start = storedOf(rules, d.pieces, d.toMove);
+            boolean sw = rules.turn(rules.fromPieces(d.pieces)) != d.toMove;
+            // build the tree first, so a bad file changes nothing
+            Node newRoot = new Node(start, null);
+            List<Node> nodes = new ArrayList<>();
+            for (Exports.Move m : d.moves) {
+                Node parent = m.parent < 0 ? newRoot : nodes.get(m.parent);
+                Node child = new Node(legalMove(rules, parent.board, m.from, m.to), parent);
+                parent.children.add(child);
+                if (parent.lastChild == null) parent.lastChild = child;
+                nodes.add(child);
+            }
+            leaveSetupModes();
+            swapBox.setSelected(sw);
+            root = newRoot;
+            int cur = d.startOnly ? -1 : d.currentMove();
+            current = cur < 0 ? root : nodes.get(cur);
+            for (Node n = current; n.parent != null; n = n.parent) n.parent.lastChild = n;   // Forward follows the shown line
+            refresh();
         }
 
         // ----- display -----
