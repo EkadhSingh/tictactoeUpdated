@@ -16,7 +16,7 @@ public class DefaultsCheck {
         p.myPen = 1; p.oppPen = 3;
         p.list = "1, 2, #3"; p.points = "1, 2, 4";
         p.gapMode = Duel.GAP_BOTH_NEXT; p.gapSec = 7; p.endMode = 3; p.look = DuelDefaults.LOOK_ME_O;
-        p.atkBonus = 10; p.atkInc = 3; p.defBonus = 15; p.defInc = 4; p.engine = false;
+        p.atkBonus = 10; p.atkInc = 3; p.defBonus = 15; p.defInc = 4; p.engine = false; p.playAll = true;
         return p;
     }
 
@@ -47,7 +47,7 @@ public class DefaultsCheck {
             check(s.penalty[me] == 1 && s.penalty[op] == 3, "seat " + me + ": penalties follow the players");
             check(s.fixedSymbol(me) == 1 && s.look != Duel.LOOK_DRAWN, "seat " + me + ": \"you always O\" shows this player as O");
             check(s.list.equals("1, 2, #3") && s.points.equals("1, 2, 4") && s.gapMode == Duel.GAP_BOTH_NEXT && s.gapSec == 7
-                    && s.toEnd && s.noLimit && s.atkBonus == 10 && s.atkInc == 3 && s.defBonus == 15 && s.defInc == 4 && !s.defEngine,
+                    && s.toEnd && s.noLimit && s.atkBonus == 10 && s.atkInc == 3 && s.defBonus == 15 && s.defInc == 4 && !s.defEngine && s.playAll,
                     "seat " + me + ": every shared setting is set");
             check(!s.agreed[0] && !s.agreed[1], "seat " + me + ": agreement is reset");
             check(s.message.contains("loaded their default") && s.message.contains(p.name), "seat " + me + ": message \"" + s.message + "\"");

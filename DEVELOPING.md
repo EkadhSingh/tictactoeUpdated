@@ -117,7 +117,9 @@ length, plus `Duel.FIVE` (100) for 5x5; use `isFive`, `lengthOf`, `sizeOf`, `ent
 7. Bump `Duel.PROTOCOL`. Update this file and `tests/OptCheck.java`.
 
 Current settings: time and increment per player, puzzle list, points per entry, penalty per player, between-minigames
-mode and timer, how a minigame ends, attacker/defender bonus time and increment, defender engine, symbols display.
+mode and timer, how a minigame ends, attacker/defender bonus time and increment, defender engine, symbols display,
+play every minigame (`playAll`: no early finish once the match is decided; normally `Match.decided()` ends it as
+soon as the player behind can't win or draw, counting the points of each minigame they still attack).
 "How a minigame ends" is one dropdown covering two State flags, `toEnd` (played to the end) and `noLimit` (no move
 limit): its index is `(toEnd ? 2 : 0) + (noLimit ? 1 : 0)`, sent as the `endmode` intent. The older `toend` and
 `nolimit` intents still work (the tests use them).

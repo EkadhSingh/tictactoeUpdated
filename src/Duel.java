@@ -54,13 +54,14 @@ import java.util.function.Consumer;
  *
  * Match: each number in the difficulty list is played twice, once with each player attacking. Who attacks first is
  * drawn at random when the match starts; after that the players strictly alternate.
- * Most points wins; equal points is a draw. The match ends early once the player behind can no longer catch up.
+ * Most points wins; equal points is a draw. The match ends early once the player behind can no longer catch up
+ * (counting the points of every minigame they still attack), unless "play every minigame" was agreed.
  *
  * The hosting device is the referee: it runs the Match (puzzles, clocks, move checking) and sends the whole
  * State to the other device after every change. The other device only sends what its player does.
  */
 public class Duel {
-    public static final String PROTOCOL = "PUZZLEDUEL6";   // bumped whenever the messages change
+    public static final String PROTOCOL = "PUZZLEDUEL7";   // bumped whenever the messages change
     public static final int TCP_PORT = 47474;
     public static final int DISCOVERY_PORT = 47475;
     /** What happens between minigames (an agreed setting). Then an n-second timer runs (0 to MAX_GAP_SEC). */
@@ -193,6 +194,8 @@ public class Duel {
         public int atkBonus, atkInc, defBonus, defInc;
         /** The defender sees the engine's verdict on every move. */
         public boolean defEngine = true;
+        /** Play every minigame of the list, even once the match is decided (no early finish). */
+        public boolean playAll;
         /** LOOK_DRAWN, LOOK_HOST_X or LOOK_HOST_O: which symbol each player is shown with (display only). */
         public int look = LOOK_DRAWN;
         public boolean[] agreed = new boolean[2];
@@ -278,6 +281,7 @@ public class Duel {
             m.put("db", "" + defBonus);
             m.put("di", "" + defInc);
             m.put("eng", defEngine ? "1" : "0");
+            m.put("all", playAll ? "1" : "0");
             m.put("look", "" + look);
             m.put("worth", "" + worth);
             m.put("a0", agreed[0] ? "1" : "0");
@@ -349,6 +353,7 @@ public class Duel {
             s.defBonus = num(m, "db");
             s.defInc = num(m, "di");
             s.defEngine = !"0".equals(m.get("eng"));
+            s.playAll = "1".equals(m.get("all"));
             s.look = num(m, "look");
             s.worth = m.containsKey("worth") ? num(m, "worth") : 1;
             s.agreed[0] = "1".equals(m.get("a0"));
@@ -609,7 +614,7 @@ public class Duel {
             return s.baseSec[0] + "/" + s.baseSec[1] + "/" + s.incSec[0] + "/" + s.incSec[1] + "/"
                     + s.penalty[0] + "/" + s.penalty[1] + "/" + s.gapMode + "/" + s.gapSec + "/" + s.list + "/" + s.points + "/"
                     + s.toEnd + "/" + s.defEngine + "/" + s.look + "/" + s.noLimit + "/" + s.atkBonus + "/" + s.atkInc + "/"
-                    + s.defBonus + "/" + s.defInc;
+                    + s.defBonus + "/" + s.defInc + "/" + s.playAll;
         }
 
         /**
@@ -656,6 +661,7 @@ public class Duel {
             b.defBonus = a.defBonus;
             b.defInc = a.defInc;
             b.defEngine = a.defEngine;
+            b.playAll = a.playAll;
             b.look = a.look;
             b.message = a.message;
         }
@@ -734,6 +740,9 @@ public class Duel {
                     }
                     case "engine":
                         s.defEngine = "1".equals(value.trim());
+                        break;
+                    case "playall":
+                        s.playAll = "1".equals(value.trim());
                         break;
                     case "look": {
                         int v = Integer.parseInt(value.trim());
@@ -822,8 +831,12 @@ public class Duel {
             return d;
         }
 
-        /** True when the player behind can no longer win or draw, counting every minigame they still attack. */
+        /**
+         * True when the match should end early: the player behind can no longer win or draw, counting the points of
+         * every minigame they still attack. Never with "play every minigame".
+         */
         boolean decided() {
+            if (s.playAll) return false;
             int[] remaining = new int[2];
             for (int i = s.index; i < plan.size(); i++) remaining[plan.get(i)[0]] += plan.get(i)[2];   // points still to play for
             return s.scores[0] > s.scores[1] + remaining[1] || s.scores[1] > s.scores[0] + remaining[0];

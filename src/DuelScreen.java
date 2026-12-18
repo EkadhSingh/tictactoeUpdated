@@ -136,6 +136,8 @@ public class DuelScreen extends JPanel {
             + "minigame, because the game is then a draw and nobody can move.</div></html>";
     final JComboBox<String> endBox = new JComboBox<>(END_NAMES);
     final JCheckBox engineBox = new JCheckBox("The defender can see the engine");
+    final JCheckBox playAllBox = new JCheckBox("Play every minigame, even once the match is decided");
+    final JCheckBox edPlayAll = new JCheckBox("Play every minigame, even once the match is decided");
     /** Bonus time (s at the start of each puzzle) and increment (s per move) for the attacker [0] and defender [1]. */
     final JSpinner[] bonusSpin = {new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5)),
             new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5))};
@@ -416,7 +418,7 @@ public class DuelScreen extends JPanel {
         JPanel box = new JPanel();
         box.setOpaque(false);
         box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        box.setPreferredSize(new Dimension(640, 760));
+        box.setPreferredSize(new Dimension(640, 800));
 
         add(box, heading("Advanced settings (both players must agree)"));
 
@@ -524,6 +526,12 @@ public class DuelScreen extends JPanel {
             if (!updating) intent("SET", "engine", engineBox.isSelected() ? "1" : "0");
         });
         add(box, engineBox);
+        playAllBox.setOpaque(false);
+        playAllBox.setToolTipText("Normally the match ends as soon as the player behind can no longer catch up.");
+        playAllBox.addActionListener(e -> {
+            if (!updating) intent("SET", "playall", playAllBox.isSelected() ? "1" : "0");
+        });
+        add(box, playAllBox);
 
         JPanel backRow = row();
         backRow.add(GameGUI.button("Back to the main settings", this::closeAdvanced));
@@ -958,7 +966,7 @@ public class DuelScreen extends JPanel {
         JPanel box = new JPanel();
         box.setOpaque(false);
         box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        box.setPreferredSize(new Dimension(640, 790));
+        box.setPreferredSize(new Dimension(640, 820));
 
         edTitle.setFont(GameGUI.BOLD_FONT);
         edTitle.setForeground(ACCENT);
@@ -1013,6 +1021,8 @@ public class DuelScreen extends JPanel {
         add(box, bonusRow("Defender bonus:", edDefBonus, edDefInc));
         edEngine.setOpaque(false);
         add(box, edEngine);
+        edPlayAll.setOpaque(false);
+        add(box, edPlayAll);
 
         edProblem.setForeground(BAD);
         add(box, edProblem);
@@ -1104,6 +1114,7 @@ public class DuelScreen extends JPanel {
         edDefBonus.setValue(p.defBonus);
         edDefInc.setValue(p.defInc);
         edEngine.setSelected(p.engine);
+        edPlayAll.setSelected(p.playAll);
         edProblem.setText(" ");
         cards.show(cardPanel, "defaultEdit");
     }
@@ -1131,6 +1142,7 @@ public class DuelScreen extends JPanel {
         p.defBonus = (Integer) edDefBonus.getValue();
         p.defInc = (Integer) edDefInc.getValue();
         p.engine = edEngine.isSelected();
+        p.playAll = edPlayAll.isSelected();
         return p;
     }
 
@@ -1693,6 +1705,7 @@ public class DuelScreen extends JPanel {
         if (!st.points.trim().isEmpty()) parts.add("points: " + st.points);
         if (st.toEnd) parts.add("puzzles are played to the end");
         if (!st.defEngine) parts.add("no engine for the defender");
+        if (st.playAll) parts.add("every minigame is played");
         if (st.noLimit) parts.add("no move limit");
         if (st.atkBonus > 0 || st.atkInc > 0) parts.add("attacker bonus +" + st.atkBonus + " s, +" + st.atkInc + " s per move");
         if (st.defBonus > 0 || st.defInc > 0) parts.add("defender bonus +" + st.defBonus + " s, +" + st.defInc + " s per move");
@@ -1829,6 +1842,7 @@ public class DuelScreen extends JPanel {
         }
         lookBox.setSelectedIndex(Math.max(0, Math.min(2, st.look)));
         engineBox.setSelected(st.defEngine);
+        playAllBox.setSelected(st.playAll);
         bonusSpin[0].setValue(st.atkBonus);
         bonusSpin[1].setValue(st.defBonus);
         bonusIncSpin[0].setValue(st.atkInc);

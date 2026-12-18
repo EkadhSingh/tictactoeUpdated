@@ -32,6 +32,7 @@ public class DuelDefaults {
         int look = LOOK_DRAWN;
         int atkBonus, atkInc, defBonus, defInc;
         boolean engine = true;
+        boolean playAll;
 
         Preset copy() {
             Preset p = new Preset();
@@ -42,6 +43,7 @@ public class DuelDefaults {
             p.gapMode = gapMode; p.gapSec = gapSec; p.endMode = endMode; p.look = look;
             p.atkBonus = atkBonus; p.atkInc = atkInc; p.defBonus = defBonus; p.defInc = defInc;
             p.engine = engine;
+            p.playAll = playAll;
             return p;
         }
 
@@ -58,6 +60,7 @@ public class DuelDefaults {
             else p.look = s.fixedSymbol(me) == 0 ? LOOK_ME_X : LOOK_ME_O;
             p.atkBonus = s.atkBonus; p.atkInc = s.atkInc; p.defBonus = s.defBonus; p.defInc = s.defInc;
             p.engine = s.defEngine;
+            p.playAll = s.playAll;
             return p;
         }
 
@@ -84,6 +87,7 @@ public class DuelDefaults {
             m.put("defbonus", "" + defBonus);
             m.put("definc", "" + defInc);
             m.put("engine", engine ? "1" : "0");
+            m.put("playall", playAll ? "1" : "0");
             return m;
         }
 
@@ -129,6 +133,7 @@ public class DuelDefaults {
             out.add("Attacker bonus: +" + atkBonus + " s per puzzle + " + atkInc + " s per move");
             out.add("Defender bonus: +" + defBonus + " s per puzzle + " + defInc + " s per move");
             out.add("The defender can see the engine: " + (engine ? "yes" : "no"));
+            out.add("Play every minigame, even once the match is decided: " + (playAll ? "yes" : "no"));
             return out;
         }
     }
@@ -191,6 +196,7 @@ public class DuelDefaults {
             line(sb, "defenderBonus", p.defBonus);
             line(sb, "defenderInc", p.defInc);
             line(sb, "defenderEngine", p.engine ? "yes" : "no");
+            line(sb, "playEveryMinigame", p.playAll ? "yes" : "no");
         }
         return sb.toString();
     }
@@ -233,6 +239,7 @@ public class DuelDefaults {
                     case "defenderBonus": cur.defBonus = clamp(Integer.parseInt(v), 0, Duel.MAX_BONUS_SEC); break;
                     case "defenderInc": cur.defInc = clamp(Integer.parseInt(v), 0, Duel.MAX_BONUS_INC); break;
                     case "defenderEngine": cur.engine = !v.equalsIgnoreCase("no"); break;
+                    case "playEveryMinigame": cur.playAll = v.equalsIgnoreCase("yes"); break;
                     default: break;
                 }
             } catch (NumberFormatException ignored) {

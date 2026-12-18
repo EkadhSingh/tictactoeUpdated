@@ -4,6 +4,7 @@ public class OptCheck {
     static int fails = 0;
     static void check(boolean ok, String w) { System.out.println((ok ? "ok: " : "FAIL: ") + w); if (!ok) fails++; }
     static Duel.Match start(Rules four, Rules five, String... settings) {
+        clock = 0;
         Duel.Match m = new Duel.Match(four, five, "Host", new Random(3));
         m.guestJoined("Guest");
         for (int i = 0; i < settings.length; i += 2) { String e = m.handle(0, new String[]{"SET", settings[i], settings[i + 1]}, 0); if (e != null) System.out.println("set " + settings[i] + ": " + e); }
@@ -88,6 +89,53 @@ public class OptCheck {
         check(Duel.LOBBY.equals(e.s.phase) && e.s.atEnd[1] && !e.s.atEnd[0], "host goes back: the guest is marked as still on the end screen");
         e.handle(1, new String[]{"HERE"}, 0);
         check(!e.s.atEnd[1] && e.s.message.contains("back in the lobby"), "guest comes back: \"" + e.s.message + "\"");
+        // Early finish with points: list 1,1,1 worth 1,1,5 (6 minigames; f attacks 0, 2, 4)
+        {
+            Duel.Match m1 = start(four, five, "list", "1, 1, 1", "points", "1, 1, 5", "gapmode", "0", "gapsec", "0");
+            play(m1, four, true); play(m1, four, false); play(m1, four, true); play(m1, four, false);
+            int f = m1.s.results.get(0).attacker;
+            check(m1.s.scores[f] == 2 && m1.s.scores[1 - f] == 0 && !Duel.OVER.equals(m1.s.phase),
+                    "points: 2-0 with a 5-point puzzle still to attack for the player behind: the match goes on");
+            play(m1, four, false);                        // f fails its 5-pointer
+            play(m1, four, true);                         // the other player wins theirs
+            check(Duel.OVER.equals(m1.s.phase) && m1.s.winner == 1 - f && m1.s.scores[1 - f] == 5,
+                    "points: the player behind comes back 5-2 and wins the match");
+            Duel.Match m2 = start(four, five, "list", "1, 1, 1", "points", "1, 1, 5", "gapmode", "0", "gapsec", "0");
+            play(m2, four, true); play(m2, four, false); play(m2, four, true); play(m2, four, false); play(m2, four, true);
+            check(Duel.OVER.equals(m2.s.phase) && m2.s.results.size() == 5,
+                    "points: 7-0 with only 5 points left for the player behind: the match ends early (5 of 6 minigames)");
+            Duel.Match m3 = start(four, five, "list", "1, 1, 1", "points", "1, 1, 5", "gapmode", "0", "gapsec", "0", "playall", "1");
+            play(m3, four, true); play(m3, four, false); play(m3, four, true); play(m3, four, false); play(m3, four, true);
+            check(!Duel.OVER.equals(m3.s.phase) && m3.s.results.size() == 5, "play every minigame: 7-0 with 5 left doesn't end it");
+            play(m3, four, false);
+            check(Duel.OVER.equals(m3.s.phase) && m3.s.results.size() == 6, "play every minigame: it ends after all 6");
+            Duel.Match m4 = start(four, five, "list", "1", "gapmode", "0", "gapsec", "0", "playall", "1");
+            play(m4, four, true);
+            check(!Duel.OVER.equals(m4.s.phase), "play every minigame: 1-0 with nothing left for the player behind still plays the last one");
+            check(Duel.State.decode(m4.s.encode()).playAll, "play every minigame reaches the other device");
+        }
         System.out.println(fails == 0 ? "ALL CHECKS PASSED" : fails + " FAILED");
+    }
+
+    static long clock = 0;
+
+    /** Plays the current 1-move minigame: the attacker makes three in a row, or runs out of time. */
+    static void play(Duel.Match m, Rules r, boolean attackerWins) {
+        Duel.State s = m.s;
+        if (attackerWins) {
+            int att = s.attacker, sym = s.symbolOf(att);
+            for (long nx : r.moves(s.board)) {
+                if ((r.lineStatus(nx) & (sym + 1)) != 0) {
+                    int[] mv = r.moveBetween(s.board, nx);
+                    String err = m.handle(att, new String[]{"MOVE", "" + mv[0], "" + mv[1]}, ++clock);
+                    if (err != null) System.out.println("move refused: " + err);
+                    return;
+                }
+            }
+            System.out.println("no winning move found");
+        } else {
+            clock += 10_000_000L;                          // far past any clock
+            m.tick(clock);
+        }
     }
 }
