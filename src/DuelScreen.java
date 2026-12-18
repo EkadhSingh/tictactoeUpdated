@@ -297,9 +297,9 @@ public class DuelScreen extends JPanel {
         add(box, nameRow);
 
         add(box, heading("Settings (both players must agree)"));
-        JLabel xoNote = new JLabel("<html><div style='width:470px'>Who plays X and who plays O is drawn at random at the start "
-                + "(the \"Symbols\" advanced setting can show each player with the same symbol all match) "
-                + "of every minigame. When only one side has puzzles that long (11 moves on 4x4), the attacker gets it.</div></html>");
+        JLabel xoNote = new JLabel("<html><div style='width:430px'>Who plays X and who plays O is drawn at random at the start "
+                + "of every minigame (the \"Symbols\" advanced setting can show each player with the same symbol all match). "
+                + "When only one side has puzzles that long (11 moves on 4x4), the attacker gets it.</div></html>");
         xoNote.setForeground(MUTED);
         add(box, xoNote);
 
@@ -324,7 +324,8 @@ public class DuelScreen extends JPanel {
         }
 
         JPanel listRow = row();
-        listRow.add(new JLabel("Puzzle lengths (moves to win), separated by commas; # = 5x5:"));
+        listRow.add(new JLabel("Puzzle lengths (# = 5x5):"));
+        listField.setToolTipText("Moves to win, separated by commas. Put # before a number for a 5x5 puzzle, e.g. 1, 2, #2, #3.");
         listSync = new SyncedField(listField, "list", "list", () -> st.list, Duel::parseList, this::showListInfo);
         listRow.add(listField);
         add(box, listRow);
@@ -1279,19 +1280,15 @@ public class DuelScreen extends JPanel {
             // The other player went back to the lobby: stay on the end screen until this player leaves it too
             frozenOver = st;
             pendingLive = s;
-            Toolkit.getDefaultToolkit().beep();
             betweenWait.setVisible(true);
-            betweenWait.setForeground(ACCENT);
-            betweenWait.setText(s.message.isEmpty() ? st.names[1 - me] + " has gone back to the lobby." : s.message);
+            banner(betweenWait, true);
+            setWrappedCenter(betweenWait, "\u2190 " + st.names[1 - me] + " has gone back to the lobby for a rematch. "
+                    + "Press the button below when you're ready to join them.");
             rematchButton.setText("Back to the lobby (" + st.names[1 - me] + " is there)");
             return;
         }
         wantLobby = false;
         rematchButton.setText("Back to lobby for a rematch");
-        // In the lobby, waiting for the other player to leave the end screen: let this player know when they arrive
-        if (st != null && Duel.LOBBY.equals(st.phase) && Duel.LOBBY.equals(s.phase) && st.atEnd[1 - me] && !s.atEnd[1 - me]) {
-            Toolkit.getDefaultToolkit().beep();
-        }
         st = s;
         stAt = System.currentTimeMillis();
         if (Duel.LOBBY.equals(s.phase)) {
@@ -1364,15 +1361,18 @@ public class DuelScreen extends JPanel {
                 + (st.agreed[1 - me] ? "\u2713 " + other + " agreed." : other + " hasn't agreed yet.")
                 + " Changing any setting cancels both agreements.";
         if (guest && st.atEnd[1 - me]) {
-            a = "<b><font color='#263a6c'>" + other + " is still looking at the end of the match; you'll hear a beep when they're "
-                    + "back.</font></b> " + a;
+            a = "<b><font color='#263a6c'>" + other + " is still looking at the end of the match. A notice appears here "
+                    + "when they're back.</font></b> " + a;
         }
         agreeStatus.setText("<html><div style='width:470px'>" + a + "</div></html>");
         advAgreeStatus.setText("<html><div style='width:500px'>" + a + "</div></html>");
-        lobbyMessage.setForeground(MUTED);
-        lobbyMessage.setText(st.message.isEmpty() ? " " : st.message);
-        advMessage.setForeground(MUTED);
-        advMessage.setText(st.message.isEmpty() ? " " : st.message);
+        // "... is back in the lobby." stands out until the next message replaces it
+        boolean arrived = st.message.endsWith(" is back in the lobby.");
+        for (JLabel l : new JLabel[]{lobbyMessage, advMessage}) {
+            banner(l, arrived);
+            l.setForeground(arrived ? GOOD : MUTED);
+            l.setText(st.message.isEmpty() ? " " : arrived ? "\u2713 " + st.message + " You can both agree to start the rematch." : st.message);
+        }
         updating = false;
     }
 
@@ -1538,6 +1538,7 @@ public class DuelScreen extends JPanel {
         betweenCountdown.setVisible(countdown);
         boolean waiting = Duel.RESULT.equals(st.phase);
         betweenWait.setVisible(waiting);
+        banner(betweenWait, false);
         if (waiting) {
             String other = st.names[1 - me];
             String wait;
@@ -1559,6 +1560,15 @@ public class DuelScreen extends JPanel {
             }
         }
         analyzeOverRow.setVisible(over && !analyzeIndexes.isEmpty());
+    }
+
+    /** A highlighted notice (pale yellow box, bold) instead of a sound; off returns the label to plain text. */
+    private static void banner(JLabel label, boolean on) {
+        label.setOpaque(on);
+        label.setBackground(new Color(255, 240, 190));
+        label.setFont(on ? GameGUI.BOLD_FONT : GameGUI.BODY_FONT);
+        label.setBorder(on ? BorderFactory.createCompoundBorder(BorderFactory.createLineBorder(new Color(220, 180, 80)),
+                new EmptyBorder(6, 10, 6, 10)) : null);
     }
 
     private static void setWrappedCenter(JLabel label, String text) {

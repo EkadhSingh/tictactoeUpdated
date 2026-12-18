@@ -3,6 +3,9 @@
 How the project fits together, so changes can be made quickly and safely. Read this before changing anything; update
 it when something here stops being true.
 
+**Standing rule from the owner: no sounds.** Don't add beeps or other sounds unless the owner asks; use visual notices
+instead (e.g. `DuelScreen.banner`, a highlighted box).
+
 ## Running
 
 ```
@@ -134,7 +137,8 @@ java -cp out OptCheck solved_5x5_6_wins.bin
   files are refused.
 - `DuelCheck`: duel referee with mixed 4x4/5x5 lists (every length, puzzle validity, state encoding, missing 5x5
   file).
-- `OptCheck`: bonus time/increment, no move limit, played to the end, rematch "still on the end screen" tracking.
+- `OptCheck`: bonus time/increment, no move limit, played to the end, rematch "still on the end screen" tracking
+  (shown as highlighted notices on both screens, not sounds).
 
 The owner asked that duels not be playtested by having two processes play full matches; these are unit checks of
 the referee in one process.
