@@ -73,6 +73,11 @@ public class Duel {
     public static final String DEFAULT_LIST = "1, 1, 2, 2, 3, 3, 3";
     /** Largest penalty a player can be given (moves added to each puzzle they attack). */
     public static final int MAX_PENALTY = 10;
+    /**
+     * How symbols are shown (agreed; purely visual, the game is unchanged): as drawn, or each player always shown
+     * with the same symbol for the whole match (the host as X, or the host as O).
+     */
+    public static final int LOOK_DRAWN = 0, LOOK_HOST_X = 1, LOOK_HOST_O = 2;
     /** Most points one minigame can be worth. */
     public static final int MAX_POINTS = 99;
 
@@ -141,6 +146,8 @@ public class Duel {
         public boolean toEnd;
         /** The defender sees the engine's verdict on every move. */
         public boolean defEngine = true;
+        /** LOOK_DRAWN, LOOK_HOST_X or LOOK_HOST_O: which symbol each player is shown with (display only). */
+        public int look = LOOK_DRAWN;
         public boolean[] agreed = new boolean[2];
         public int[] scores = new int[2];
         /** Current minigame (0-based) and how many minigames the match has. */
@@ -173,6 +180,26 @@ public class Duel {
             return 1 - attacker;
         }
 
+        /** The symbol a player is always shown with under a fixed look (0 = X, 1 = O). */
+        public int fixedSymbol(int player) {
+            return (look == LOOK_HOST_X) == (player == 0) ? 0 : 1;
+        }
+
+        /** The symbol a player is shown with in the current minigame (0 = X, 1 = O). Display only. */
+        public int shownSymbol(int player) {
+            return look == LOOK_DRAWN ? symbolOf(player) : fixedSymbol(player);
+        }
+
+        /** True when this minigame is shown with X and O swapped (the real X player is shown as O). */
+        public boolean swapped() {
+            return look != LOOK_DRAWN && fixedSymbol(xPlayer) != 0;
+        }
+
+        /** The same for a finished minigame, from who attacked and with which real symbol. */
+        public boolean swapped(Result r) {
+            return look != LOOK_DRAWN && fixedSymbol(r.attacker) != r.symbol;
+        }
+
         public String encode() {
             Map<String, String> m = new LinkedHashMap<>();
             m.put("phase", phase);
@@ -194,6 +221,7 @@ public class Duel {
             m.put("pts", points);
             m.put("end", toEnd ? "1" : "0");
             m.put("eng", defEngine ? "1" : "0");
+            m.put("look", "" + look);
             m.put("worth", "" + worth);
             m.put("a0", agreed[0] ? "1" : "0");
             m.put("a1", agreed[1] ? "1" : "0");
@@ -256,6 +284,7 @@ public class Duel {
             s.points = m.getOrDefault("pts", "");
             s.toEnd = "1".equals(m.get("end"));
             s.defEngine = !"0".equals(m.get("eng"));
+            s.look = num(m, "look");
             s.worth = m.containsKey("worth") ? num(m, "worth") : 1;
             s.agreed[0] = "1".equals(m.get("a0"));
             s.agreed[1] = "1".equals(m.get("a1"));
@@ -485,7 +514,7 @@ public class Duel {
         private String settingsKey() {
             return s.baseSec[0] + "/" + s.baseSec[1] + "/" + s.incSec[0] + "/" + s.incSec[1] + "/"
                     + s.penalty[0] + "/" + s.penalty[1] + "/" + s.gapMode + "/" + s.gapSec + "/" + s.list + "/" + s.points + "/"
-                    + s.toEnd + "/" + s.defEngine;
+                    + s.toEnd + "/" + s.defEngine + "/" + s.look;
         }
 
         private String set(int player, String key, String value) {
@@ -540,6 +569,12 @@ public class Duel {
                     case "engine":
                         s.defEngine = "1".equals(value.trim());
                         break;
+                    case "look": {
+                        int v = Integer.parseInt(value.trim());
+                        if (v < LOOK_DRAWN || v > LOOK_HOST_O) return "Unknown choice for how symbols are shown.";
+                        s.look = v;
+                        break;
+                    }
                     default:
                         return "Unknown setting.";
                 }

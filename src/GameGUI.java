@@ -164,6 +164,19 @@ public class GameGUI extends JFrame {
         return turn == 0 ? X_COLOR : O_COLOR;
     }
 
+    /*
+     * Swapped display: a purely visual option that shows X as O and O as X (letter, shape and colour), e.g. so a
+     * player always sees themselves as the same symbol. The game itself never changes. Every "swap" parameter below
+     * means: show the real side 0 (X) as O, and side 1 (O) as X.
+     */
+    static String side(int turn, boolean swap) {
+        return side(swap ? 1 - turn : turn);
+    }
+
+    static Color sideColor(int turn, boolean swap) {
+        return sideColor(swap ? 1 - turn : turn);
+    }
+
     /** "A4" or "a4" -> 1; "1".."16" -> itself; otherwise -1. */
     static int parseSquare(String token) {
         token = token.trim().toUpperCase();
@@ -257,37 +270,54 @@ public class GameGUI extends JFrame {
 
     /** Why the game is over at this position, or null if it isn't. */
     String gameOverText(int board) {
+        return gameOverText(board, false);
+    }
+
+    String gameOverText(int board, boolean swap) {
         int status = boards.threeInRowStatus(board);
         if (status == 3) return "Both sides have three in a row (impossible position)";
-        if (status == 1) return "X has three in a row \u2014 X wins!";
-        if (status == 2) return "O has three in a row \u2014 O wins!";
+        if (status == 1 || status == 2) {
+            String w = side(status - 1, swap);
+            return w + " has three in a row \u2014 " + w + " wins!";
+        }
         if (boards.findPossibleMoves(board).length == 0) {
             int turn = boards.getTurn(board);
-            return side(turn) + " has no legal moves \u2014 " + side(1 - turn) + " wins!";
+            return side(turn, swap) + " has no legal moves \u2014 " + side(1 - turn, swap) + " wins!";
         }
         return null;
     }
 
     /** The result with perfect play, e.g. "X wins in 3 moves". Moves are counted for the winner. */
     String resultText(int board) {
-        String over = gameOverText(board);
+        return resultText(board, false);
+    }
+
+    String resultText(int board, boolean swap) {
+        String over = gameOverText(board, swap);
         if (over != null) return over;
         int result = boards.getResult(board);
         if (result == 0) return "Draw with best play";
         int moves = (boards.getDistance(board) + 1) / 2;
-        return side(result - 1) + " wins in " + moves + (moves == 1 ? " move" : " moves");
+        return side(result - 1, swap) + " wins in " + moves + (moves == 1 ? " move" : " moves");
     }
 
     Color resultColor(int board) {
+        return resultColor(board, false);
+    }
+
+    Color resultColor(int board, boolean swap) {
         int result = boards.getResult(board);
-        if (result == 1) return X_COLOR;
-        if (result == 2) return O_COLOR;
+        if (result == 1 || result == 2) return sideColor(result - 1, swap);
         return DRAW;
     }
 
     String moveText(int board, int next) {
+        return moveText(board, next, false);
+    }
+
+    String moveText(int board, int next, boolean swap) {
         int[] m = boards.moveBetween(board, next);
-        return side(boards.getTurn(board)) + " " + sq(m[0]) + "-" + sq(m[1]);
+        return side(boards.getTurn(board), swap) + " " + sq(m[0]) + "-" + sq(m[1]);
     }
 
     /** One legal move, scored for the side making it. */
@@ -366,11 +396,15 @@ public class GameGUI extends JFrame {
     }
 
     String lineText(int start, List<Integer> line) {
+        return lineText(start, line, false);
+    }
+
+    String lineText(int start, List<Integer> line, boolean swap) {
         StringBuilder sb = new StringBuilder();
         int prev = start;
         for (int i = 0; i < line.size(); i++) {
             if (i > 0) sb.append(i % 2 == 0 ? "\n" : "    ");
-            sb.append(moveText(prev, line.get(i)));
+            sb.append(moveText(prev, line.get(i), swap));
             prev = line.get(i);
         }
         return sb.toString();
@@ -622,6 +656,8 @@ public class GameGUI extends JFrame {
         private int hoverSquare = -1;
         int[] lastMove;
         int[] arrow;
+        /** Purely visual: draw X pieces as O and O pieces as X (shape and colour). */
+        boolean swapSymbols;
         Color arrowColor = new Color(28, 135, 68, 170);
         int[] badMove;
         Set<Integer> highlight = Collections.emptySet();
@@ -833,13 +869,13 @@ public class GameGUI extends JFrame {
             for (int i = 0; i < 8; i++) {
                 Rectangle r = squareRect(pieces[i]);
                 boolean lifted = dragging && pieces[i] == selected;
-                drawPiece(g, i < 4 ? 0 : 1, r.getCenterX(), r.getCenterY(), c, lifted ? 0.25f : 1f);
+                drawPiece(g, (i < 4 ? 0 : 1) ^ (swapSymbols ? 1 : 0), r.getCenterX(), r.getCenterY(), c, lifted ? 0.25f : 1f);
             }
 
             if (arrow != null) drawArrow(g, arrow[0], arrow[1], arrowColor, c);
 
             if (dragging && dragPoint != null && selected != -1) {
-                drawPiece(g, ownerOf(board, selected), dragPoint.x, dragPoint.y, c * 1.1, 0.95f);
+                drawPiece(g, ownerOf(board, selected) ^ (swapSymbols ? 1 : 0), dragPoint.x, dragPoint.y, c * 1.1, 0.95f);
             }
             g.dispose();
         }
@@ -1139,6 +1175,11 @@ public class GameGUI extends JFrame {
         final List<int[]> history = new ArrayList<>();   // {board, custom ? 1 : 0, hidden ? 1 : 0}
         int historyPos = -1;
         final JButton previousButton = button("Previous puzzle", this::previousPuzzle);
+        final JButton nextButton = button("Next puzzle", this::nextPuzzle);
+        /** Display only: show the side you solve for as its own symbol, always X, or always O. */
+        final JComboBox<String> lookBox = new JComboBox<>(new String[]{"Default symbol", "Always X", "Always O"});
+        /** The current puzzle is shown with X and O swapped (pieces, colours and text). */
+        boolean swap;
 
         PuzzleScreen() {
             super(new BorderLayout());
@@ -1199,6 +1240,15 @@ public class GameGUI extends JFrame {
             randomRow.setAlignmentX(LEFT_ALIGNMENT);
             randomRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, randomRow.getPreferredSize().height));
             settings.add(randomRow);
+            JPanel lookRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+            lookRow.setOpaque(false);
+            lookRow.add(new JLabel("Show me as:"));
+            lookRow.add(lookBox);
+            lookBox.setToolTipText("Display only: the side you solve for is shown as this symbol (the computer gets the other).");
+            lookBox.addActionListener(e -> applyLook());
+            lookRow.setAlignmentX(LEFT_ALIGNMENT);
+            lookRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, lookRow.getPreferredSize().height));
+            settings.add(lookRow);
             JPanel maker = sectionRow("Puzzle maker", settings);
             maker.setMaximumSize(new Dimension(Integer.MAX_VALUE, maker.getPreferredSize().height));
             side.add(maker);
@@ -1208,8 +1258,12 @@ public class GameGUI extends JFrame {
             addRow(side, feedbackLabel);
             JPanel buttons = new JPanel(new GridLayout(4, 2, 6, 6));
             buttons.setOpaque(false);
+            JPanel prevNext = new JPanel(new GridLayout(1, 2, 6, 0));
+            prevNext.setOpaque(false);
+            prevNext.add(previousButton);
+            prevNext.add(nextButton);
             buttons.add(button("New puzzle", this::newPuzzle));
-            buttons.add(previousButton);
+            buttons.add(prevNext);
             buttons.add(button("Restart", this::restart));
             buttons.add(button("Hint", this::hint));
             buttons.add(button("Show solution", this::showSolution));
@@ -1297,10 +1351,38 @@ public class GameGUI extends JFrame {
             load(list[random.nextInt(list.length)], false, randomLength);
         }
 
+        /** Whether to swap X and O on screen so the solver shows as the chosen symbol. */
+        boolean swapFor(int solver) {
+            int choice = lookBox.getSelectedIndex();
+            return choice == 1 ? solver != 0 : choice == 2 && solver != 1;
+        }
+
+        /** The "Show me as" choice changed: redraw the current puzzle without restarting it. */
+        void applyLook() {
+            if (current == -1) return;
+            swap = swapFor(solverSide);
+            boardPanel.swapSymbols = swap;
+            boolean showLength = !hidden;
+            setWrapped(titleLabel, showLength ? side(solverSide, swap) + " to move and win in " + length + (length == 1 ? " move" : " moves")
+                    : side(solverSide, swap) + " to move and win (length hidden)", sideColor(solverSide, swap));
+            if (solved) setWrapped(feedbackLabel, "Solved! " + gameOverText(current, swap) + "\nPress New puzzle for another.", WIN);
+            else if (!waiting) setWrapped(feedbackLabel, "Your move.", Color.DARK_GRAY);
+            if (!solutionArea.getText().isEmpty()) showSolution();
+            boardPanel.repaint();
+        }
+
         /** Goes back to the puzzle before this one (up to HISTORY_MAX are kept). */
         void previousPuzzle() {
             if (historyPos <= 0) return;
             historyPos--;
+            int[] h = history.get(historyPos);
+            show(h[0], h[1] == 1, h[2] == 1);
+        }
+
+        /** Goes forward again, to the puzzle after this one in the history (after using Previous puzzle). */
+        void nextPuzzle() {
+            if (historyPos < 0 || historyPos >= history.size() - 1) return;
+            historyPos++;
             int[] h = history.get(historyPos);
             show(h[0], h[1] == 1, h[2] == 1);
         }
@@ -1328,7 +1410,10 @@ public class GameGUI extends JFrame {
             line.clear();
             line.add(board);
             previousButton.setEnabled(historyPos > 0);
+            nextButton.setEnabled(historyPos >= 0 && historyPos < history.size() - 1);
             solverSide = boards.getTurn(board);
+            swap = swapFor(solverSide);
+            boardPanel.swapSymbols = swap;
             length = (boards.getDistance(board) + 1) / 2;
             mistakes = 0;
             solved = revealed = waiting = false;
@@ -1338,8 +1423,8 @@ public class GameGUI extends JFrame {
             boardPanel.arrow = null;
             boardPanel.highlight = Collections.emptySet();
             boardPanel.winLine = Collections.emptySet();
-            setWrapped(titleLabel, hidden ? side(solverSide) + " to move and win (length hidden)"
-                    : side(solverSide) + " to move and win in " + length + (length == 1 ? " move" : " moves"), sideColor(solverSide));
+            setWrapped(titleLabel, hidden ? side(solverSide, swap) + " to move and win (length hidden)"
+                    : side(solverSide, swap) + " to move and win in " + length + (length == 1 ? " move" : " moves"), sideColor(solverSide, swap));
             setWrapped(infoLabel, custom ? "Custom puzzle from the Analyzer"
                     : hidden ? "Random-length puzzle: find the fastest win. The length is shown once you solve it."
                     : "Puzzle " + board + " of " + String.format("%,d", puzzlesFor(length).length) + " of this length", DRAW);
@@ -1363,9 +1448,9 @@ public class GameGUI extends JFrame {
                     solved = true;
                     if (!revealed) solvedCount++;
                     String extra = mistakes == 0 ? "No mistakes!" : mistakes + (mistakes == 1 ? " wrong try." : " wrong tries.");
-                    if (hidden) setWrapped(titleLabel, side(solverSide) + " to move and win in " + length
-                            + (length == 1 ? " move" : " moves"), sideColor(solverSide));
-                    setWrapped(feedbackLabel, "Solved! " + gameOverText(current) + "\n" + extra
+                    if (hidden) setWrapped(titleLabel, side(solverSide, swap) + " to move and win in " + length
+                            + (length == 1 ? " move" : " moves"), sideColor(solverSide, swap));
+                    setWrapped(feedbackLabel, "Solved! " + gameOverText(current, swap) + "\n" + extra
                             + (hidden ? "\nIt was a win in " + length + (length == 1 ? " move." : " moves.") : "")
                             + "\nPress New puzzle for another.", WIN);
                     hidden = false;
@@ -1373,7 +1458,7 @@ public class GameGUI extends JFrame {
                     return;
                 }
                 waiting = true;
-                setWrapped(feedbackLabel, "Correct! " + side(1 - solverSide) + " is replying\u2026", WIN);
+                setWrapped(feedbackLabel, "Correct! " + side(1 - solverSide, swap) + " is replying\u2026", WIN);
                 replyTimer = new javax.swing.Timer(650, e -> {
                     replyTimer = null;
                     int reply = bestMove(current, true);
@@ -1385,7 +1470,7 @@ public class GameGUI extends JFrame {
                     boardPanel.lastMove = mv;
                     boardPanel.winLine = winningSquares(current);
                     int left = (boards.getDistance(current) + 1) / 2;
-                    setWrapped(feedbackLabel, side(1 - solverSide) + " played " + sq(mv[0]) + "-" + sq(mv[1])
+                    setWrapped(feedbackLabel, side(1 - solverSide, swap) + " played " + sq(mv[0]) + "-" + sq(mv[1])
                             + (hidden ? ". Your move." : ". Your move: win in " + left + (left == 1 ? " more move." : " more moves.")),
                             Color.DARK_GRAY);
                 });
@@ -1402,7 +1487,7 @@ public class GameGUI extends JFrame {
                 } else if (eval.kind == 0) {
                     msg = m + " lets the win slip: the game would be a draw. Try again.";
                 } else {
-                    msg = m + " loses! " + side(1 - solverSide) + " would win in " + eval.moves + ". Try again.";
+                    msg = m + " loses! " + side(1 - solverSide, swap) + " would win in " + eval.moves + ". Try again.";
                 }
                 setWrapped(feedbackLabel, msg, LOSS);
                 boardPanel.repaint();
@@ -1430,17 +1515,17 @@ public class GameGUI extends JFrame {
             revealed = true;
             if (hidden) {                                 // the solution gives the length away anyway
                 hidden = false;
-                setWrapped(titleLabel, side(solverSide) + " to move and win in " + length + (length == 1 ? " move" : " moves"),
-                        sideColor(solverSide));
+                setWrapped(titleLabel, side(solverSide, swap) + " to move and win in " + length + (length == 1 ? " move" : " moves"),
+                        sideColor(solverSide, swap));
             }
             StringBuilder sb = new StringBuilder();
             List<Integer> line = principalVariation(current, 64);
             sb.append(current == startBoard ? "From the start:\n" : "From here:\n");
-            sb.append(lineText(current, line));
+            sb.append(lineText(current, line, swap));
             List<MoveEval> firsts = optimalWinningMoves(current);
             if (firsts.size() > 1) {
                 sb.append("\n\nOther moves that win just as fast:");
-                for (int i = 1; i < firsts.size(); i++) sb.append("\n  ").append(moveText(current, firsts.get(i).next));
+                for (int i = 1; i < firsts.size(); i++) sb.append("\n  ").append(moveText(current, firsts.get(i).next, swap));
             }
             solutionArea.setText(sb.toString());
             solutionArea.setCaretPosition(0);
@@ -1453,8 +1538,8 @@ public class GameGUI extends JFrame {
         /** Opens the Analyzer at the current position, with the moves from the puzzle's start to step back through. */
         void openInAnalyzer() {
             if (current == -1) return;
-            if (line.isEmpty() || line.get(line.size() - 1) != current) analyzerScreen.loadPosition(current);
-            else analyzerScreen.loadLine(new ArrayList<>(line));
+            if (line.isEmpty() || line.get(line.size() - 1) != current) analyzerScreen.loadPosition(current, swap);
+            else analyzerScreen.loadLine(new ArrayList<>(line), swap);
             showScreen("Analyzer");
         }
 
@@ -1536,6 +1621,8 @@ public class GameGUI extends JFrame {
         final JLabel evalLabel = wrapLabel(BIG_FONT);
         final JLabel positionLabel = wrapLabel(SMALL_FONT);
         final JCheckBox showArrow = new JCheckBox("Show best move arrow", true);
+        /** Display only: X and O swapped (pieces, colours, text), e.g. to match a puzzle shown that way. */
+        final JCheckBox swapBox = new JCheckBox("Show X and O swapped");
         final JCheckBox colorTargets = new JCheckBox("Colour target squares by result", true);
         final JCheckBox editMode = new JCheckBox("Edit mode: drag any piece to any empty square");
         final DefaultTableModel movesModel = new DefaultTableModel(new Object[]{"Move", "Result"}, 0) {
@@ -1624,6 +1711,10 @@ public class GameGUI extends JFrame {
             showArrow.addActionListener(e -> refresh());
             colorTargets.addActionListener(e -> boardPanel.repaint());
             options.add(showArrow);
+            swapBox.setToolTipText("Display only: X pieces are drawn as O and the other way round. "
+                    + "Turned on automatically when you open a puzzle that was shown swapped.");
+            swapBox.addActionListener(e -> refresh());
+            options.add(swapBox);
             options.add(colorTargets);
             panel.add(options, BorderLayout.NORTH);
 
@@ -1753,12 +1844,23 @@ public class GameGUI extends JFrame {
         }
 
         void loadPosition(int board) {
+            loadPosition(board, false);
+        }
+
+        /** Opens a position; swap shows it with X and O swapped, as the screen it came from did. */
+        void loadPosition(int board, boolean swap) {
             editMode.setSelected(false);
+            swapBox.setSelected(swap);
             setRoot(board);
         }
 
         void loadLine(List<Integer> line) {
+            loadLine(line, false);
+        }
+
+        void loadLine(List<Integer> line, boolean swap) {
             editMode.setSelected(false);
+            swapBox.setSelected(swap);
             root = new Node(line.get(0), null);
             Node n = root;
             for (int i = 1; i < line.size(); i++) {
@@ -1849,7 +1951,7 @@ public class GameGUI extends JFrame {
             int turn = boards.getTurn(b);
             if (gameOverText(b) != null || boards.getResult(b) != turn + 1) {
                 JOptionPane.showMessageDialog(this, "A puzzle needs a position where the side to move can force a win.\n"
-                        + "This position: " + resultText(b) + ".", "Practice as puzzle", JOptionPane.INFORMATION_MESSAGE);
+                        + "This position: " + resultText(b, swapBox.isSelected()) + ".", "Practice as puzzle", JOptionPane.INFORMATION_MESSAGE);
                 return;
             }
             puzzleScreen.load(b, true);
@@ -1860,6 +1962,8 @@ public class GameGUI extends JFrame {
         void refresh() {
             updating = true;
             int b = current.board;
+            boolean sw = swapBox.isSelected();
+            boardPanel.swapSymbols = sw;
             boardPanel.setBoard(b);
             boardPanel.lastMove = current.from == -1 ? null : new int[]{current.from, current.to};
             boardPanel.winLine = winningSquares(b);
@@ -1871,24 +1975,24 @@ public class GameGUI extends JFrame {
             String over = gameOverText(b);
             int turn = boards.getTurn(b);
             if (editMode.isSelected()) {
-                setWrapped(turnLabel, "Editing position (" + side(turn) + " to move)", ACCENT);
+                setWrapped(turnLabel, "Editing position (" + side(turn, sw) + " to move)", ACCENT);
             } else if (over != null) {
                 setWrapped(turnLabel, "Game over", ACCENT);
             } else {
-                setWrapped(turnLabel, side(turn) + " to move", sideColor(turn));
+                setWrapped(turnLabel, side(turn, sw) + " to move", sideColor(turn, sw));
             }
-            setWrapped(evalLabel, resultText(b), over != null ? ACCENT : resultColor(b));
-            setWrapped(positionLabel, "Board " + b + "    " + piecesText(b), DRAW);
+            setWrapped(evalLabel, resultText(b, sw), over != null ? ACCENT : resultColor(b, sw));
+            setWrapped(positionLabel, "Board " + b + "    " + piecesText(b) + (sw ? "  (real sides)" : ""), DRAW);
 
             movesModel.setRowCount(0);
-            for (MoveEval e : evals) movesModel.addRow(new Object[]{moveText(b, e.next), e.resultLabel()});
+            for (MoveEval e : evals) movesModel.addRow(new Object[]{moveText(b, e.next, sw), e.resultLabel()});
 
             if (over != null) {
                 pvArea.setText("The game is over.");
             } else if (boards.getResult(b) == 0) {
-                pvArea.setText(lineText(b, principalVariation(b, 8)) + "  \u2026\n(drawn: neither side can force a win)");
+                pvArea.setText(lineText(b, principalVariation(b, 8), sw) + "  \u2026\n(drawn: neither side can force a win)");
             } else {
-                pvArea.setText(lineText(b, principalVariation(b, 64)));
+                pvArea.setText(lineText(b, principalVariation(b, 64), sw));
             }
             pvArea.setCaretPosition(0);
 
@@ -1912,7 +2016,7 @@ public class GameGUI extends JFrame {
                 } else {
                     int d = node.depth();
                     String branches = node.parent.children.size() > 1 ? "  [" + node.parent.children.size() + " branches]" : "";
-                    text = String.format("%3d. %s", d, moveText(node.parent.board, node.board)) + branches;
+                    text = String.format("%3d. %s", d, moveText(node.parent.board, node.board, sw)) + branches;
                 }
                 lineModel.addElement(text);
             }

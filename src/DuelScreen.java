@@ -95,6 +95,10 @@ public class DuelScreen extends JPanel {
             "Only on a win, the clock, or the attacker running out of moves"};
     final JComboBox<String> endBox = new JComboBox<>(END_NAMES);
     final JCheckBox engineBox = new JCheckBox("The defender can see the engine");
+    /** "Symbols": as drawn, or each player shown with the same symbol all match (display only). */
+    final DefaultComboBoxModel<String> lookModel = new DefaultComboBoxModel<>();
+    final JComboBox<String> lookBox = new JComboBox<>(lookModel);
+    private String lookNames = "";
     final JTextField pointsField = new JTextField(20);
     final JLabel pointsInfo = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
     private SyncedField pointsSync;
@@ -273,6 +277,7 @@ public class DuelScreen extends JPanel {
 
         add(box, heading("Settings (both players must agree)"));
         JLabel xoNote = new JLabel("<html><div style='width:470px'>Who plays X and who plays O is drawn at random at the start "
+                + "(the \"Symbols\" advanced setting can show each player with the same symbol all match) "
                 + "of every minigame. In an 11-move minigame the attacker always plays X (only X has 11-move puzzles).</div></html>");
         xoNote.setForeground(MUTED);
         add(box, xoNote);
@@ -400,6 +405,21 @@ public class DuelScreen extends JPanel {
         pointsRow.add(pointsField);
         add(box, pointsRow);
         add(box, pointsInfo);
+
+        // Symbols: purely visual. Fixing them swaps X and O on screen in the minigames where a player drew the other one
+        JPanel lookRow = row();
+        lookRow.add(new JLabel("Symbols:"));
+        lookRow.add(lookBox);
+        lookBox.addActionListener(e -> {
+            if (!updating && lookBox.getSelectedIndex() >= 0) intent("SET", "look", "" + lookBox.getSelectedIndex());
+        });
+        add(box, lookRow);
+        JLabel lookTip = new JLabel("<html><div style='width:500px'>Display only: X and O are still drawn at random, but with a "
+                + "fixed choice each player always looks like the same symbol (pieces, colours and text are swapped "
+                + "on both screens when needed).</div></html>");
+        lookTip.setFont(GameGUI.SMALL_FONT);
+        lookTip.setForeground(MUTED);
+        add(box, lookTip);
 
         engineBox.setOpaque(false);
         engineBox.addActionListener(e -> {
@@ -896,6 +916,7 @@ public class DuelScreen extends JPanel {
         listSync.reset();
         pointsSync.reset();
         showingAdvanced = false;
+        lookNames = "";
         role = Role.NONE;
         robot = false;
         st = null;
@@ -1112,6 +1133,8 @@ public class DuelScreen extends JPanel {
         if (!st.points.trim().isEmpty()) parts.add("points: " + st.points);
         if (st.toEnd) parts.add("puzzles are played to the end");
         if (!st.defEngine) parts.add("no engine for the defender");
+        if (st.look != Duel.LOOK_DRAWN) parts.add("symbols: " + n0 + " always " + (st.look == Duel.LOOK_HOST_X ? "X" : "O")
+                + ", " + n1 + " always " + (st.look == Duel.LOOK_HOST_X ? "O" : "X"));
         if (parts.size() == 1) parts.add("everything else standard");
         return String.join("; ", parts) + ".";
     }
@@ -1183,8 +1206,9 @@ public class DuelScreen extends JPanel {
         return player == me ? st.names[player] + " (you)" : st.names[player];
     }
 
+    /** The symbol a player is shown with (the "Symbols" setting can fix it for the whole match). */
     private String sym(int player) {
-        return st.symbolOf(player) == 0 ? "X" : "O";
+        return st.shownSymbol(player) == 0 ? "X" : "O";
     }
 
     private void showLobby() {
@@ -1207,6 +1231,15 @@ public class DuelScreen extends JPanel {
         listSync.refresh();
         pointsSync.refresh();
         endBox.setSelectedIndex(st.toEnd ? 1 : 0);
+        String names = n0 + "\t" + n1;
+        if (!names.equals(lookNames)) {               // the choices name the players
+            lookNames = names;
+            lookModel.removeAllElements();
+            lookModel.addElement("As drawn (can change every minigame)");
+            lookModel.addElement(n0 + " always X, " + n1 + " always O");
+            lookModel.addElement(n0 + " always O, " + n1 + " always X");
+        }
+        lookBox.setSelectedIndex(Math.max(0, Math.min(2, st.look)));
         engineBox.setSelected(st.defEngine);
         showPointsInfo();
         String problem = Duel.startProblem(st);
@@ -1279,13 +1312,14 @@ public class DuelScreen extends JPanel {
             boardPanel.setBoard(st.board);
             shownBoard = st.board;
         }
+        boardPanel.swapSymbols = st.swapped();            // display only: the "Symbols" setting
         boardPanel.lastMove = st.lastFrom >= 0 ? new int[]{st.lastFrom, st.lastTo} : null;
         boardPanel.winLine = st.board >= 0 ? gui.winningSquares(st.board) : Collections.emptySet();
 
         // Engine: only the defender sees it
         boolean showEngine = playing && d == me && st.defEngine && st.board >= 0;
         enginePanel.setVisible(showEngine);
-        String engineKey = showEngine + "/" + st.board + "/" + st.phase + "/" + st.movesLeft;
+        String engineKey = showEngine + "/" + st.board + "/" + st.phase + "/" + st.movesLeft + "/" + st.swapped();
         if (engineKey.equals(shownEngineKey)) {
             updateResults();
             updateClocks();
@@ -1299,7 +1333,7 @@ public class DuelScreen extends JPanel {
             int toMove = boards.getTurn(st.board);
             List<GameGUI.MoveEval> evals = gui.evaluateMoves(st.board);
             for (GameGUI.MoveEval e : evals) {
-                engineModel.addRow(new Object[]{gui.moveText(st.board, e.next), e.resultLabel()});
+                engineModel.addRow(new Object[]{gui.moveText(st.board, e.next, st.swapped()), e.resultLabel()});
                 engineColors.add(e.color());
             }
             int need = (boards.getDistance(st.board) + 1) / 2;
@@ -1338,7 +1372,7 @@ public class DuelScreen extends JPanel {
 
     /** "You \u00b7 X / ATTACKING: win within 3 moves", coloured by role. */
     private void setBadge(JLabel badge, int player, boolean big) {
-        int symbol = st.symbolOf(player);
+        int symbol = st.shownSymbol(player);
         boolean attacking = player == st.attacker;
         String who = player == me ? "You" : st.names[player];
         String moves = st.n + (st.n == 1 ? " move" : " moves");
@@ -1427,7 +1461,7 @@ public class DuelScreen extends JPanel {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < st.results.size(); i++) {
             Duel.Result r = st.results.get(i);
-            sb.append(i + 1).append(". ").append(st.names[r.attacker]).append(" attacked with ").append(r.symbol == 0 ? "X" : "O")
+            sb.append(i + 1).append(". ").append(st.names[r.attacker]).append(" attacked with ").append((r.symbol ^ (st.swapped(r) ? 1 : 0)) == 0 ? "X" : "O")
                     .append(" (win in ").append(r.n).append("): ")
                     .append(r.attackerWon ? (r.points == 1 ? "scored. " : "scored " + r.points + ". ") : "held. ").append(r.reason).append('\n');
         }
@@ -1523,6 +1557,7 @@ public class DuelScreen extends JPanel {
         private final List<Integer> moveNext = new ArrayList<>();
         final JButton backToGame = GameGUI.button("Back to the puzzle's moves", this::backToGame);
         private List<Integer> game = new ArrayList<>();   // boards from the puzzle's start to its end
+        private boolean swap;                             // shown with X and O swapped, as the puzzle was played
         private List<Integer> line = new ArrayList<>();   // what is being looked at (the game, or a tried line)
         int index;
         private boolean listUpdating;
@@ -1635,8 +1670,10 @@ public class DuelScreen extends JPanel {
             }
             line = new ArrayList<>(game);
             index = line.size() - 1;
+            swap = st.swapped(r);
+            board.swapSymbols = swap;
             title.setText("<html>Puzzle " + (resultIndex + 1) + ": " + st.names[r.attacker] + " attacked with "
-                    + (r.symbol == 0 ? "X" : "O") + ", win in " + r.n + "</html>");
+                    + ((r.symbol ^ (swap ? 1 : 0)) == 0 ? "X" : "O") + ", win in " + r.n + "</html>");
             setVisible(true);
             refresh();
             if (getParent() != null) getParent().revalidate();
@@ -1685,14 +1722,14 @@ public class DuelScreen extends JPanel {
             int shared = sharedWithGame();
             String where = index == 0 ? "Start of the puzzle" : index < shared ? "After move " + index + " of " + (game.size() - 1)
                     : "Trying your own moves";
-            evalLabel.setForeground(gui.resultColor(b));
-            evalLabel.setText("<html><div style='width:290px'>" + where + ". " + gui.resultText(b) + "</div></html>");
+            evalLabel.setForeground(gui.resultColor(b, swap));
+            evalLabel.setText("<html><div style='width:290px'>" + where + ". " + gui.resultText(b, swap) + "</div></html>");
 
             listUpdating = true;
             lineModel.clear();
             lineModel.addElement("Start");
             for (int k = 1; k < line.size(); k++) {
-                lineModel.addElement(String.format("%2d. ", k) + gui.moveText(line.get(k - 1), line.get(k)) + (k >= shared ? "  (tried)" : ""));
+                lineModel.addElement(String.format("%2d. ", k) + gui.moveText(line.get(k - 1), line.get(k), swap) + (k >= shared ? "  (tried)" : ""));
             }
             lineList.setSelectedIndex(index);
             lineList.ensureIndexIsVisible(index);
@@ -1702,7 +1739,7 @@ public class DuelScreen extends JPanel {
             moveColors.clear();
             moveNext.clear();
             for (GameGUI.MoveEval e : evals) {
-                movesModel.addRow(new Object[]{gui.moveText(b, e.next), e.resultLabel()});
+                movesModel.addRow(new Object[]{gui.moveText(b, e.next, swap), e.resultLabel()});
                 moveColors.add(e.color());
                 moveNext.add(e.next);
             }
