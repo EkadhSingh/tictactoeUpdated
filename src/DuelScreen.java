@@ -84,6 +84,22 @@ public class DuelScreen extends JPanel {
     final JLabel penaltyInfo = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
     final JTextField listField = new JTextField(20);
     final JLabel listInfo = new JLabel(" ");
+    private SyncedField listSync;
+    final JButton advancedButton = GameGUI.button("Advanced settings\u2026", this::openAdvanced);
+    final JLabel advancedSummary = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
+    final JLabel problemLabel = GameGUI.wrapLabel(GameGUI.BODY_FONT);
+
+    // ---- advanced settings card (same agreement rules; shown instead of the lobby while open) ----
+    private boolean showingAdvanced;
+    static final String[] END_NAMES = {"As soon as the attacker can no longer force the win",
+            "Only on a win, the clock, or the attacker running out of moves"};
+    final JComboBox<String> endBox = new JComboBox<>(END_NAMES);
+    final JCheckBox engineBox = new JCheckBox("The defender can see the engine");
+    final JTextField pointsField = new JTextField(20);
+    final JLabel pointsInfo = GameGUI.wrapLabel(GameGUI.SMALL_FONT);
+    private SyncedField pointsSync;
+    final JLabel advAgreeStatus = GameGUI.wrapLabel(GameGUI.BODY_FONT);
+    final JLabel advMessage = GameGUI.wrapLabel(GameGUI.BODY_FONT);
     final JButton agreeButton = GameGUI.button("Agree and start", this::toggleAgree);
     final JLabel agreeStatus = GameGUI.wrapLabel(GameGUI.BODY_FONT);
     final JLabel lobbyMessage = GameGUI.wrapLabel(GameGUI.BODY_FONT);
@@ -144,6 +160,7 @@ public class DuelScreen extends JPanel {
         cardPanel.setOpaque(false);
         cardPanel.add(buildStart(), "start");
         cardPanel.add(buildLobby(), "lobby");
+        cardPanel.add(buildAdvanced(), "advanced");
         cardPanel.add(buildPlay(), "play");
         add(cardPanel, BorderLayout.CENTER);
         cards.show(cardPanel, "start");
@@ -166,7 +183,7 @@ public class DuelScreen extends JPanel {
 
         JLabel rules = new JLabel("<html><div style='width:420px'>Two players on two devices take turns attacking and "
                 + "defending puzzles. The attacker gets the winning side and must win within the puzzle's number of moves; "
-                + "the defender gets the losing side and can see the engine. A win as attacker scores a point.</div></html>");
+                + "the defender gets the losing side and normally can see the engine. A win as attacker scores points.</div></html>");
         rules.setFont(GameGUI.BODY_FONT);
         add(box, rules);
 
@@ -280,6 +297,50 @@ public class DuelScreen extends JPanel {
             add(box, tRow);
         }
 
+        JPanel listRow = row();
+        listRow.add(new JLabel("Puzzle lengths (moves to win), separated by commas:"));
+        listSync = new SyncedField(listField, "list", "list", () -> st.list, Duel::parseList, this::showListInfo);
+        listRow.add(listField);
+        add(box, listRow);
+        listInfo.setFont(GameGUI.SMALL_FONT);
+        add(box, listInfo);
+
+        add(box, problemLabel);
+        problemLabel.setForeground(BAD);
+        JPanel advRow = row();
+        advRow.add(advancedButton);
+        JLabel advTip = new JLabel("Penalties, between minigames, points, how puzzles end, the engine");
+        advTip.setForeground(MUTED);
+        advRow.add(advTip);
+        add(box, Box.createVerticalStrut(4));
+        add(box, advRow);
+        add(box, advancedSummary);
+        advancedSummary.setForeground(MUTED);
+
+        JPanel agreeRow = row();
+        agreeButton.setFont(GameGUI.BOLD_FONT);
+        agreeRow.add(agreeButton);
+        agreeRow.add(GameGUI.button("Leave", this::leave));
+        add(box, Box.createVerticalStrut(6));
+        add(box, agreeRow);
+        add(box, agreeStatus);
+        lobbyMessage.setForeground(MUTED);
+        add(box, lobbyMessage);
+        outer.add(box);
+        return outer;
+    }
+
+    /** The less common settings. They work exactly like the lobby's: both players must agree to them. */
+    private JPanel buildAdvanced() {
+        JPanel outer = new JPanel(new GridBagLayout());
+        outer.setBackground(BG);
+        JPanel box = new JPanel();
+        box.setOpaque(false);
+        box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
+        box.setPreferredSize(new Dimension(640, 660));
+
+        add(box, heading("Advanced settings (both players must agree)"));
+
         // Optional handicap: extra moves on every puzzle a player attacks (both players must agree)
         for (int p = 0; p < 2; p++) {
             final int player = p;
@@ -296,32 +357,6 @@ public class DuelScreen extends JPanel {
             add(box, pRow);
         }
 
-        JPanel listRow = row();
-        listRow.add(new JLabel("Puzzle lengths (moves to win), separated by commas:"));
-        listField.addActionListener(e -> sendList());
-        listField.addFocusListener(new FocusAdapter() {
-            @Override
-            public void focusLost(FocusEvent e) {
-                sendList();
-            }
-        });
-        listField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
-            public void insertUpdate(javax.swing.event.DocumentEvent e) {
-                showListInfo();
-            }
-
-            public void removeUpdate(javax.swing.event.DocumentEvent e) {
-                showListInfo();
-            }
-
-            public void changedUpdate(javax.swing.event.DocumentEvent e) {
-                showListInfo();
-            }
-        });
-        listRow.add(listField);
-        add(box, listRow);
-        listInfo.setFont(GameGUI.SMALL_FONT);
-        add(box, listInfo);
         penaltyInfo.setForeground(MUTED);
         add(box, penaltyInfo);
 
@@ -341,17 +376,56 @@ public class DuelScreen extends JPanel {
         });
         add(box, gapRow);
 
-        JPanel agreeRow = row();
-        agreeButton.setFont(GameGUI.BOLD_FONT);
-        agreeRow.add(agreeButton);
-        agreeRow.add(GameGUI.button("Leave", this::leave));
-        add(box, Box.createVerticalStrut(6));
-        add(box, agreeRow);
-        add(box, agreeStatus);
-        lobbyMessage.setForeground(MUTED);
-        add(box, lobbyMessage);
+
+        // When a minigame ends
+        JPanel endRow = row();
+        endRow.add(new JLabel("A minigame ends:"));
+        endRow.add(endBox);
+        endBox.addActionListener(e -> {
+            if (!updating && endBox.getSelectedIndex() >= 0) intent("SET", "toend", endBox.getSelectedIndex() == 1 ? "1" : "0");
+        });
+        add(box, endRow);
+        JLabel endTip = new JLabel("<html><div style='width:500px'>The second choice plays every puzzle out: the attacker "
+                + "can still win after a slip, as long as they get three in a row within their moves.</div></html>");
+        endTip.setFont(GameGUI.SMALL_FONT);
+        endTip.setForeground(MUTED);
+        add(box, endTip);
+
+        // Points per entry of the length list
+        JPanel pointsRow = row();
+        pointsRow.add(new JLabel("Points for each puzzle length in the list:"));
+        pointsField.setToolTipText("One number per entry of the length list, separated by commas. Empty = 1 point each.");
+        pointsSync = new SyncedField(pointsField, "points", "points list", () -> st.points, t -> Duel.parsePoints(t, -1),
+                this::showPointsInfo);
+        pointsRow.add(pointsField);
+        add(box, pointsRow);
+        add(box, pointsInfo);
+
+        engineBox.setOpaque(false);
+        engineBox.addActionListener(e -> {
+            if (!updating) intent("SET", "engine", engineBox.isSelected() ? "1" : "0");
+        });
+        add(box, engineBox);
+
+        JPanel backRow = row();
+        backRow.add(GameGUI.button("Back to the main settings", this::closeAdvanced));
+        add(box, Box.createVerticalStrut(8));
+        add(box, backRow);
+        add(box, advAgreeStatus);
+        advMessage.setForeground(MUTED);
+        add(box, advMessage);
         outer.add(box);
         return outer;
+    }
+
+    void openAdvanced() {
+        showingAdvanced = true;
+        if (st != null && Duel.LOBBY.equals(st.phase)) cards.show(cardPanel, "advanced");
+    }
+
+    void closeAdvanced() {
+        showingAdvanced = false;
+        if (st != null && Duel.LOBBY.equals(st.phase)) cards.show(cardPanel, "lobby");
     }
 
     private JPanel buildPlay() {
@@ -819,6 +893,9 @@ public class DuelScreen extends JPanel {
     }
 
     private void backToStart(String message) {
+        listSync.reset();
+        pointsSync.reset();
+        showingAdvanced = false;
         role = Role.NONE;
         robot = false;
         st = null;
@@ -892,16 +969,151 @@ public class DuelScreen extends JPanel {
         intent("AGREE", st.agreed[me] ? "0" : "1");
     }
 
-    private void sendList() {
-        if (updating || st == null || !Duel.LOBBY.equals(st.phase)) return;
-        String text = listField.getText().trim();
-        if (text.equals(st.list)) return;
-        try {
-            Duel.parseList(text);
-            intent("SET", "list", text);
-        } catch (IllegalArgumentException e) {
-            showListInfo();
+    /**
+     * A text setting both players edit (the length list, the points list). Your edit is shared about 0.4 s after
+     * you stop typing; a change by the other player shows up straight away, unless you're in the middle of typing.
+     * A box you haven't typed in never sends anything, so it can't undo the other player's change.
+     */
+    class SyncedField {
+        final JTextField field;
+        final String key, what;
+        final java.util.function.Supplier<String> shared;
+        final java.util.function.Consumer<String> validate;   // throws IllegalArgumentException when invalid
+        final Runnable info;
+        final Timer timer;
+        boolean dirty;                                    // you typed here and it hasn't been shared yet
+        String lastSeen = "";                             // the last shared value, to spot the other player's changes
+
+        SyncedField(JTextField field, String key, String what, java.util.function.Supplier<String> shared,
+                    java.util.function.Consumer<String> validate, Runnable info) {
+            this.field = field;
+            this.key = key;
+            this.what = what;
+            this.shared = shared;
+            this.validate = validate;
+            this.info = info;
+            timer = new Timer(400, e -> send());
+            timer.setRepeats(false);
+            field.addActionListener(e -> send());
+            field.addFocusListener(new FocusAdapter() {
+                @Override
+                public void focusLost(FocusEvent e) {
+                    send();
+                    revertInvalid();
+                }
+            });
+            field.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+                public void insertUpdate(javax.swing.event.DocumentEvent e) {
+                    typed();
+                }
+
+                public void removeUpdate(javax.swing.event.DocumentEvent e) {
+                    typed();
+                }
+
+                public void changedUpdate(javax.swing.event.DocumentEvent e) {
+                    typed();
+                }
+            });
         }
+
+        private void typed() {
+            info.run();
+            if (updating) return;                         // a change from the other player, not typing
+            dirty = true;
+            timer.restart();
+        }
+
+        void send() {
+            timer.stop();
+            if (updating || !dirty || st == null || !Duel.LOBBY.equals(st.phase)) return;
+            String text = field.getText().trim();
+            if (text.equals(shared.get())) {
+                dirty = false;
+                return;
+            }
+            try {
+                validate.accept(text);
+            } catch (IllegalArgumentException e) {
+                info.run();                               // half-typed or invalid: stays here, nothing is shared
+                return;
+            }
+            dirty = false;
+            intent("SET", key, text);
+        }
+
+        /** Leaving the box with something invalid puts the shared value back, so both players see the same. */
+        private void revertInvalid() {
+            if (st == null || !Duel.LOBBY.equals(st.phase) || !dirty) return;
+            updating = true;
+            field.setText(shared.get());
+            updating = false;
+            dirty = false;
+            info.run();
+            flash("That " + what + " wasn't valid, so the shared one was put back.");
+        }
+
+        /** Shows the shared value (called with updating set, whenever a new state arrives). */
+        void refresh() {
+            String v = shared.get();
+            boolean changedByOther = !v.equals(lastSeen);
+            lastSeen = v;
+            if (!timer.isRunning() && (!dirty || changedByOther)) {
+                if (!field.getText().trim().equals(v)) {
+                    int caret = Math.min(field.getCaretPosition(), v.length());
+                    field.setText(v);
+                    field.setCaretPosition(caret);
+                }
+                dirty = false;
+            }
+        }
+
+        void reset() {
+            timer.stop();
+            dirty = false;
+            lastSeen = "";
+        }
+    }
+
+    private void showPointsInfo() {
+        String text = pointsField.getText();
+        try {
+            int[] lengths;
+            try {
+                lengths = Duel.parseList(st == null ? Duel.DEFAULT_LIST : st.list);
+            } catch (IllegalArgumentException e) {
+                lengths = null;
+            }
+            int[] pts = Duel.parsePoints(text, lengths == null ? -1 : lengths.length);
+            pointsInfo.setForeground(MUTED);
+            if (text.trim().isEmpty()) {
+                pointsInfo.setText("Empty: every minigame is worth 1 point.");
+            } else if (lengths != null) {
+                StringBuilder sb = new StringBuilder("Each entry's two minigames: ");
+                for (int i = 0; i < pts.length; i++) {
+                    if (i > 0) sb.append(", ");
+                    sb.append("win in ").append(lengths[i]).append(" \u2192 ").append(pts[i]).append(pts[i] == 1 ? " pt" : " pts");
+                }
+                pointsInfo.setText("<html><div style='width:500px'>" + sb + ". Changes are shared as you type.</div></html>");
+            }
+        } catch (IllegalArgumentException e) {
+            pointsInfo.setForeground(BAD);
+            pointsInfo.setText("<html><div style='width:500px'>" + e.getMessage() + "</div></html>");
+        }
+    }
+
+    /** One line on the main lobby saying what the advanced settings are, so nothing there is a surprise. */
+    private String advancedSummaryText(String n0, String n1) {
+        List<String> parts = new ArrayList<>();
+        parts.add("Between minigames: " + Duel.GAP_NAMES[Math.max(0, Math.min(2, st.gapMode))].toLowerCase()
+                + (st.gapSec > 0 ? " (" + st.gapSec + " s)" : " (no timer)"));
+        if (st.penalty[0] > 0) parts.add("penalty for " + n0 + ": +" + st.penalty[0]);
+        if (st.penalty[1] > 0) parts.add("penalty for " + n1 + ": +" + st.penalty[1]);
+        if (!st.points.trim().isEmpty()) parts.add("points: " + st.points);
+        if (st.toEnd) parts.add("puzzles are played to the end");
+        if (!st.defEngine) parts.add("no engine for the defender");
+        if (parts.size() == 1) parts.add("everything else standard");
+        return String.join("; ", parts) + ".";
     }
 
     private void showListInfo() {
@@ -909,7 +1121,7 @@ public class DuelScreen extends JPanel {
             int[] list = Duel.parseList(listField.getText());
             listInfo.setForeground(MUTED);
             listInfo.setText(list.length + (list.length == 1 ? " length" : " lengths") + ", each played twice: "
-                    + 2 * list.length + " minigames. Press Enter to apply.");
+                    + 2 * list.length + " minigames. Changes are shared as you type.");
         } catch (IllegalArgumentException e) {
             listInfo.setForeground(BAD);
             listInfo.setText(e.getMessage());
@@ -945,6 +1157,8 @@ public class DuelScreen extends JPanel {
         if (st != null && Duel.LOBBY.equals(st.phase)) {
             lobbyMessage.setForeground(BAD);
             lobbyMessage.setText(message);
+            advMessage.setForeground(BAD);
+            advMessage.setText(message);
         } else {
             statusLabel.setForeground(BAD);
             statusLabel.setText(message);
@@ -957,8 +1171,9 @@ public class DuelScreen extends JPanel {
         stAt = System.currentTimeMillis();
         if (Duel.LOBBY.equals(s.phase)) {
             showLobby();
-            cards.show(cardPanel, "lobby");
+            cards.show(cardPanel, showingAdvanced ? "advanced" : "lobby");
         } else {
+            showingAdvanced = false;                      // after the match, the lobby opens on the main settings
             showPlay();
             cards.show(cardPanel, "play");
         }
@@ -989,7 +1204,16 @@ public class DuelScreen extends JPanel {
         gapBox.setSelectedIndex(st.gapMode);
         gapSpin.setValue(st.gapSec);
         showPenaltyInfo(n0, n1);
-        if (!listField.isFocusOwner() || listField.getText().trim().isEmpty()) listField.setText(st.list);
+        listSync.refresh();
+        pointsSync.refresh();
+        endBox.setSelectedIndex(st.toEnd ? 1 : 0);
+        engineBox.setSelected(st.defEngine);
+        showPointsInfo();
+        String problem = Duel.startProblem(st);
+        problemLabel.setVisible(problem != null);
+        problemLabel.setText(problem == null ? " " : "<html><div style='width:470px'>Can't start yet: " + problem
+                + " (see Advanced settings)</div></html>");
+        advancedSummary.setText("<html><div style='width:470px'>" + advancedSummaryText(n0, n1) + "</div></html>");
         showListInfo();
         agreeButton.setEnabled(guest);
         agreeButton.setText(st.agreed[me] ? "Cancel agreement" : "Agree and start");
@@ -1000,8 +1224,11 @@ public class DuelScreen extends JPanel {
                 + (st.agreed[1 - me] ? "\u2713 " + other + " agreed." : other + " hasn't agreed yet.")
                 + " Changing any setting cancels both agreements.";
         agreeStatus.setText("<html><div style='width:470px'>" + a + "</div></html>");
+        advAgreeStatus.setText("<html><div style='width:500px'>" + a + "</div></html>");
         lobbyMessage.setForeground(MUTED);
         lobbyMessage.setText(st.message.isEmpty() ? " " : st.message);
+        advMessage.setForeground(MUTED);
+        advMessage.setText(st.message.isEmpty() ? " " : st.message);
         updating = false;
     }
 
@@ -1056,7 +1283,7 @@ public class DuelScreen extends JPanel {
         boardPanel.winLine = st.board >= 0 ? gui.winningSquares(st.board) : Collections.emptySet();
 
         // Engine: only the defender sees it
-        boolean showEngine = playing && d == me && st.board >= 0;
+        boolean showEngine = playing && d == me && st.defEngine && st.board >= 0;
         enginePanel.setVisible(showEngine);
         String engineKey = showEngine + "/" + st.board + "/" + st.phase + "/" + st.movesLeft;
         if (engineKey.equals(shownEngineKey)) {
@@ -1117,6 +1344,7 @@ public class DuelScreen extends JPanel {
         String moves = st.n + (st.n == 1 ? " move" : " moves");
         String detail = attacking ? "must win within " + moves
                 : "must stop " + (st.attacker == me ? "you" : st.names[st.attacker]) + " winning within " + moves;
+        if (st.worth != 1) detail += " &middot; worth " + st.worth + (st.worth == 1 ? " point" : " points");
         badge.setIcon(symbolIcon(symbol, big ? 44 : 32));
         badge.setBackground(attacking ? ATTACK_BG : DEFEND_BG);
         String fg = attacking ? "#ba5412" : "#2458aa";
@@ -1145,7 +1373,7 @@ public class DuelScreen extends JPanel {
             betweenKicker.setText("PUZZLE " + st.results.size() + " OVER");
             boolean iLost = last.loser() == me;
             String title;
-            if (last.attacker == me) title = last.attackerWon ? "You solved it! +1" : "You didn't solve it";
+            if (last.attacker == me) title = last.attackerWon ? "You solved it! +" + last.points : "You didn't solve it";
             else title = last.attackerWon ? st.names[last.attacker] + " solved it" : "You held them off!";
             betweenTitle.setText(title);
             betweenTitle.setForeground(iLost ? BAD : GOOD);
@@ -1201,7 +1429,7 @@ public class DuelScreen extends JPanel {
             Duel.Result r = st.results.get(i);
             sb.append(i + 1).append(". ").append(st.names[r.attacker]).append(" attacked with ").append(r.symbol == 0 ? "X" : "O")
                     .append(" (win in ").append(r.n).append("): ")
-                    .append(r.attackerWon ? "scored. " : "held. ").append(r.reason).append('\n');
+                    .append(r.attackerWon ? (r.points == 1 ? "scored. " : "scored " + r.points + ". ") : "held. ").append(r.reason).append('\n');
         }
         if (st.results.isEmpty()) sb.append("No minigames finished yet.");
         if (!sb.toString().equals(resultsArea.getText())) resultsArea.setText(sb.toString());

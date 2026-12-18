@@ -1126,6 +1126,19 @@ public class GameGUI extends JFrame {
         boolean solved, revealed, waiting, custom;
         int solvedCount, attemptedCount;
         javax.swing.Timer replyTimer;
+        /** Random-length mode: the length is drawn evenly from a range, then a puzzle of that length; it isn't shown. */
+        final JCheckBox randomBox = new JCheckBox("Random length, hidden:");
+        final JComboBox<Integer> loBox = new JComboBox<>();
+        final JComboBox<Integer> hiBox = new JComboBox<>();
+        /** The current puzzle's length is hidden (a random-length puzzle that isn't solved yet). */
+        boolean hidden;
+        /** Positions of the current attempt, from the puzzle's start: what "Open in Analyzer" steps back through. */
+        final List<Integer> line = new ArrayList<>();
+        /** Puzzles shown, oldest first (at most HISTORY_MAX), and which one is on the board. */
+        static final int HISTORY_MAX = 1024;
+        final List<int[]> history = new ArrayList<>();   // {board, custom ? 1 : 0, hidden ? 1 : 0}
+        int historyPos = -1;
+        final JButton previousButton = button("Previous puzzle", this::previousPuzzle);
 
         PuzzleScreen() {
             super(new BorderLayout());
@@ -1146,6 +1159,25 @@ public class GameGUI extends JFrame {
             }
             lengthBox.setSelectedIndex(Math.min(2, lengthBox.getItemCount() - 1));
             lengthBox.addActionListener(e -> newPuzzle());
+            for (int n : lengths) {
+                loBox.addItem(n);
+                hiBox.addItem(n);
+            }
+            loBox.setSelectedIndex(0);
+            hiBox.setSelectedIndex(Math.min(2, hiBox.getItemCount() - 1));
+            randomBox.setOpaque(false);
+            randomBox.setToolTipText("First a length is drawn evenly from the range, then a puzzle of that length. "
+                    + "The length isn't shown until you solve it.");
+            randomBox.addActionListener(e -> {
+                lengthBox.setEnabled(!randomBox.isSelected());
+                newPuzzle();
+            });
+            loBox.addActionListener(e -> {
+                if (randomBox.isSelected()) newPuzzle();
+            });
+            hiBox.addActionListener(e -> {
+                if (randomBox.isSelected()) newPuzzle();
+            });
 
             boardPanel.setBorder(new EmptyBorder(10, 10, 10, 10));
             add(boardPanel, BorderLayout.CENTER);
@@ -1157,6 +1189,16 @@ public class GameGUI extends JFrame {
             lengthBox.setAlignmentX(LEFT_ALIGNMENT);
             lengthBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, lengthBox.getPreferredSize().height));
             settings.add(lengthBox);
+            JPanel randomRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+            randomRow.setOpaque(false);
+            randomRow.add(randomBox);
+            randomRow.add(loBox);
+            randomRow.add(new JLabel("to"));
+            randomRow.add(hiBox);
+            randomRow.add(new JLabel("moves"));
+            randomRow.setAlignmentX(LEFT_ALIGNMENT);
+            randomRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, randomRow.getPreferredSize().height));
+            settings.add(randomRow);
             JPanel maker = sectionRow("Puzzle maker", settings);
             maker.setMaximumSize(new Dimension(Integer.MAX_VALUE, maker.getPreferredSize().height));
             side.add(maker);
@@ -1164,9 +1206,10 @@ public class GameGUI extends JFrame {
             addRow(side, titleLabel);
             addRow(side, infoLabel);
             addRow(side, feedbackLabel);
-            JPanel buttons = new JPanel(new GridLayout(3, 2, 6, 6));
+            JPanel buttons = new JPanel(new GridLayout(4, 2, 6, 6));
             buttons.setOpaque(false);
             buttons.add(button("New puzzle", this::newPuzzle));
+            buttons.add(previousButton);
             buttons.add(button("Restart", this::restart));
             buttons.add(button("Hint", this::hint));
             buttons.add(button("Show solution", this::showSolution));
@@ -1224,8 +1267,22 @@ public class GameGUI extends JFrame {
             return result;
         }
 
+        /** A random length from the range, each available length equally likely. */
+        int randomLength() {
+            int lo = (Integer) loBox.getSelectedItem(), hi = (Integer) hiBox.getSelectedItem();
+            if (lo > hi) {
+                int t = lo;
+                lo = hi;
+                hi = t;
+            }
+            List<Integer> choices = new ArrayList<>();
+            for (int n : lengths) if (n >= lo && n <= hi) choices.add(n);
+            return choices.get(random.nextInt(choices.size()));
+        }
+
         void newPuzzle() {
-            list = puzzlesFor(selectedLength());
+            boolean randomLength = randomBox.isSelected();
+            list = puzzlesFor(randomLength ? randomLength() : selectedLength());
             if (list.length == 0) {
                 stopReply();
                 startBoard = -1;
@@ -1237,16 +1294,40 @@ public class GameGUI extends JFrame {
                 solutionArea.setText("");
                 return;
             }
-            load(list[random.nextInt(list.length)], false);
+            load(list[random.nextInt(list.length)], false, randomLength);
         }
 
-        /** Loads a position as a puzzle. The side to move must be winning. */
+        /** Goes back to the puzzle before this one (up to HISTORY_MAX are kept). */
+        void previousPuzzle() {
+            if (historyPos <= 0) return;
+            historyPos--;
+            int[] h = history.get(historyPos);
+            show(h[0], h[1] == 1, h[2] == 1);
+        }
+
+        /** Loads a position as a new puzzle (kept in the history). The side to move must be winning. */
         void load(int board, boolean isCustom) {
-            stopReply();
+            load(board, isCustom, false);
+        }
+
+        void load(int board, boolean isCustom, boolean hideLength) {
+            history.add(new int[]{board, isCustom ? 1 : 0, hideLength ? 1 : 0});
+            if (history.size() > HISTORY_MAX) history.remove(0);
+            historyPos = history.size() - 1;
             if (startBoard != board || isCustom != custom) attemptedCount++;
+            show(board, isCustom, hideLength);
+        }
+
+        /** Puts a puzzle on the board, from its start. */
+        void show(int board, boolean isCustom, boolean hideLength) {
+            stopReply();
             startBoard = board;
             current = board;
             custom = isCustom;
+            hidden = hideLength && !isCustom;
+            line.clear();
+            line.add(board);
+            previousButton.setEnabled(historyPos > 0);
             solverSide = boards.getTurn(board);
             length = (boards.getDistance(board) + 1) / 2;
             mistakes = 0;
@@ -1257,10 +1338,11 @@ public class GameGUI extends JFrame {
             boardPanel.arrow = null;
             boardPanel.highlight = Collections.emptySet();
             boardPanel.winLine = Collections.emptySet();
-            setWrapped(titleLabel, side(solverSide) + " to move and win in " + length + (length == 1 ? " move" : " moves"),
-                    sideColor(solverSide));
+            setWrapped(titleLabel, hidden ? side(solverSide) + " to move and win (length hidden)"
+                    : side(solverSide) + " to move and win in " + length + (length == 1 ? " move" : " moves"), sideColor(solverSide));
             setWrapped(infoLabel, custom ? "Custom puzzle from the Analyzer"
-                    : "Puzzle " + board + " of " + String.format("%,d", list.length) + " of this length", DRAW);
+                    : hidden ? "Random-length puzzle: find the fastest win. The length is shown once you solve it."
+                    : "Puzzle " + board + " of " + String.format("%,d", puzzlesFor(length).length) + " of this length", DRAW);
             setWrapped(feedbackLabel, "Your move. Find the fastest way to get three in a row.", Color.DARK_GRAY);
             solutionArea.setText("");
             updateStats();
@@ -1273,6 +1355,7 @@ public class GameGUI extends JFrame {
             boardPanel.highlight = Collections.emptySet();
             if (eval.kind == 1 && boards.getDistance(next) == boards.getDistance(current) - 1) {
                 current = next;
+                line.add(current);
                 boardPanel.setBoard(current);
                 boardPanel.lastMove = new int[]{from, to};
                 boardPanel.winLine = winningSquares(current);
@@ -1280,7 +1363,12 @@ public class GameGUI extends JFrame {
                     solved = true;
                     if (!revealed) solvedCount++;
                     String extra = mistakes == 0 ? "No mistakes!" : mistakes + (mistakes == 1 ? " wrong try." : " wrong tries.");
-                    setWrapped(feedbackLabel, "Solved! " + gameOverText(current) + "\n" + extra + "\nPress New puzzle for another.", WIN);
+                    if (hidden) setWrapped(titleLabel, side(solverSide) + " to move and win in " + length
+                            + (length == 1 ? " move" : " moves"), sideColor(solverSide));
+                    setWrapped(feedbackLabel, "Solved! " + gameOverText(current) + "\n" + extra
+                            + (hidden ? "\nIt was a win in " + length + (length == 1 ? " move." : " moves.") : "")
+                            + "\nPress New puzzle for another.", WIN);
+                    hidden = false;
                     updateStats();
                     return;
                 }
@@ -1291,13 +1379,15 @@ public class GameGUI extends JFrame {
                     int reply = bestMove(current, true);
                     int[] mv = boards.moveBetween(current, reply);
                     current = reply;
+                    line.add(current);
                     waiting = false;
                     boardPanel.setBoard(current);
                     boardPanel.lastMove = mv;
                     boardPanel.winLine = winningSquares(current);
                     int left = (boards.getDistance(current) + 1) / 2;
                     setWrapped(feedbackLabel, side(1 - solverSide) + " played " + sq(mv[0]) + "-" + sq(mv[1])
-                            + ". Your move: win in " + left + (left == 1 ? " more move." : " more moves."), Color.DARK_GRAY);
+                            + (hidden ? ". Your move." : ". Your move: win in " + left + (left == 1 ? " more move." : " more moves.")),
+                            Color.DARK_GRAY);
                 });
                 replyTimer.setRepeats(false);
                 replyTimer.start();
@@ -1307,7 +1397,8 @@ public class GameGUI extends JFrame {
                 String m = sq(from) + "-" + sq(to);
                 String msg;
                 if (eval.kind == 1) {
-                    msg = m + " still wins, but takes " + eval.moves + " moves. There's a win in " + movesLeft + ". Try again.";
+                    msg = hidden ? m + " still wins, but there's a faster win. Try again."
+                            : m + " still wins, but takes " + eval.moves + " moves. There's a win in " + movesLeft + ". Try again.";
                 } else if (eval.kind == 0) {
                     msg = m + " lets the win slip: the game would be a draw. Try again.";
                 } else {
@@ -1320,7 +1411,7 @@ public class GameGUI extends JFrame {
 
         void restart() {
             if (startBoard != -1) {
-                load(startBoard, custom);
+                show(startBoard, custom, hidden);
             }
         }
 
@@ -1337,6 +1428,11 @@ public class GameGUI extends JFrame {
         void showSolution() {
             if (startBoard == -1) return;
             revealed = true;
+            if (hidden) {                                 // the solution gives the length away anyway
+                hidden = false;
+                setWrapped(titleLabel, side(solverSide) + " to move and win in " + length + (length == 1 ? " move" : " moves"),
+                        sideColor(solverSide));
+            }
             StringBuilder sb = new StringBuilder();
             List<Integer> line = principalVariation(current, 64);
             sb.append(current == startBoard ? "From the start:\n" : "From here:\n");
@@ -1354,13 +1450,16 @@ public class GameGUI extends JFrame {
             }
         }
 
+        /** Opens the Analyzer at the current position, with the moves from the puzzle's start to step back through. */
         void openInAnalyzer() {
             if (current == -1) return;
-            analyzerScreen.loadPosition(current);
+            if (line.isEmpty() || line.get(line.size() - 1) != current) analyzerScreen.loadPosition(current);
+            else analyzerScreen.loadLine(new ArrayList<>(line));
             showScreen("Analyzer");
         }
 
         void export() {
+            list = puzzlesFor(selectedLength());          // always the length chosen in the box (never a hidden one)
             if (list.length == 0) return;
             JFileChooser chooser = new JFileChooser();
             chooser.setSelectedFile(new File("puzzles-win-in-" + selectedLength() + ".csv"));
