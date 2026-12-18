@@ -125,10 +125,15 @@ public class DuelScreen extends JPanel {
     private boolean showingAdvanced;
     /** How a minigame ends: index = (played to the end ? 2 : 0) + (no move limit ? 1 : 0), as Duel's "endmode". */
     static final String[] END_NAMES = {
-            "As soon as the attacker can no longer force the win in the puzzle's moves",
-            "As soon as the attacker can no longer force a win at all (no move limit)",
-            "Only on a win, the clock, or the attacker running out of moves",
-            "Only on a win, the clock, or a draw (no move limit)"};
+            "When the attacker can't force the win in time",
+            "When no win can be forced at all (no move limit)",
+            "Only on a win, the clock, or running out of moves",
+            "Only on a win or the clock (no move limit)"};
+    /** Under the "A minigame ends" dropdowns. */
+    static final String END_TIP = "<html><div style='width:480px'>\"In time\" = within the puzzle's moves. \"No move limit\": "
+            + "solving a 3-move puzzle in 4 moves still scores. \"Only on...\": every puzzle is played out, even from a "
+            + "position the attacker can no longer win. With every choice, a player left with no legal move ends the "
+            + "minigame, because the game is then a draw and nobody can move.</div></html>";
     final JComboBox<String> endBox = new JComboBox<>(END_NAMES);
     final JCheckBox engineBox = new JCheckBox("The defender can see the engine");
     /** Bonus time (s at the start of each puzzle) and increment (s per move) for the attacker [0] and defender [1]. */
@@ -459,8 +464,7 @@ public class DuelScreen extends JPanel {
             if (!updating && endBox.getSelectedIndex() >= 0) intent("SET", "endmode", "" + endBox.getSelectedIndex());
         });
         add(box, endRow);
-        JLabel endTip = new JLabel("<html><div style='width:500px'>\"No move limit\": solving a 3-move puzzle in 4 moves still "
-                + "scores. \"Only on a win...\": every puzzle is played out, so the attacker can still win after a slip.</div></html>");
+        JLabel endTip = new JLabel(END_TIP);
         endTip.setFont(GameGUI.SMALL_FONT);
         endTip.setForeground(MUTED);
         add(box, endTip);
@@ -954,7 +958,7 @@ public class DuelScreen extends JPanel {
         JPanel box = new JPanel();
         box.setOpaque(false);
         box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        box.setPreferredSize(new Dimension(640, 720));
+        box.setPreferredSize(new Dimension(640, 790));
 
         edTitle.setFont(GameGUI.BOLD_FONT);
         edTitle.setForeground(ACCENT);
@@ -997,6 +1001,10 @@ public class DuelScreen extends JPanel {
         endRow.add(new JLabel("A minigame ends:"));
         endRow.add(edEnd);
         add(box, endRow);
+        JLabel edEndTip = new JLabel(END_TIP);
+        edEndTip.setFont(GameGUI.SMALL_FONT);
+        edEndTip.setForeground(MUTED);
+        add(box, edEndTip);
         JPanel lookRow = row();
         lookRow.add(new JLabel("Symbols:"));
         lookRow.add(edLook);
@@ -1026,7 +1034,7 @@ public class DuelScreen extends JPanel {
 
     private static JPanel timeRow(String label, JSpinner base, JSpinner inc) {
         JPanel r = row();
-        r.add(fixed(new JLabel(label), 130));
+        r.add(fixed(new JLabel(label), 155));
         ((JSpinner.DefaultEditor) base.getEditor()).getTextField().setColumns(4);
         ((JSpinner.DefaultEditor) inc.getEditor()).getTextField().setColumns(3);
         r.add(base);
@@ -1038,7 +1046,7 @@ public class DuelScreen extends JPanel {
 
     private static JPanel penRow(String label, JSpinner spin, String after) {
         JPanel r = row();
-        r.add(fixed(new JLabel(label), 130));
+        r.add(fixed(new JLabel(label), 155));
         r.add(new JLabel("+"));
         ((JSpinner.DefaultEditor) spin.getEditor()).getTextField().setColumns(3);
         r.add(spin);
@@ -1048,7 +1056,7 @@ public class DuelScreen extends JPanel {
 
     private static JPanel bonusRow(String label, JSpinner sec, JSpinner inc) {
         JPanel r = row();
-        r.add(fixed(new JLabel(label), 130));
+        r.add(fixed(new JLabel(label), 155));
         r.add(new JLabel("+"));
         ((JSpinner.DefaultEditor) sec.getEditor()).getTextField().setColumns(3);
         ((JSpinner.DefaultEditor) inc.getEditor()).getTextField().setColumns(3);
