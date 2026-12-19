@@ -119,7 +119,7 @@ length, plus `Duel.FIVE` (100) for 5x5; use `isFive`, `lengthOf`, `sizeOf`, `ent
 Current settings: time and increment per player, puzzle list, points per entry, penalty per player, between-minigames
 mode and timer, how a minigame ends, attacker/defender bonus time and increment, defender engine, symbols display,
 skip puzzles with only one safe first move (`noForced`: `pickPuzzle` redraws a puzzle when
-`Duel.safeFirstMoves` < 2, i.e. every first move but one lets the defender make three at once; at every length,
+`Rules.safeFirstMoves` < 2; the Puzzles screens have the same checkbox, `PuzzleScreen.skipForcedBox`, i.e. every first move but one lets the defender make three at once; at every length,
 4x4 and 5x5, at least 9 puzzles qualify, 30-60% are redrawn), play every minigame (`playAll`: no early finish once the match is decided; normally `Match.decided()` ends it as
 soon as the player behind can't win or draw, counting the points of each minigame they still attack).
 "How a minigame ends" is one dropdown covering two State flags, `toEnd` (played to the end) and `noLimit` (no move
@@ -178,6 +178,7 @@ xvfb-run -a java -cp out DefaultsCheck                     # on a Mac: java -cp 
   `min=4` file against the old `min=3` one; about 2 minutes, needs `-Xmx2g`).
 - `AddressCheck`: the host's address line (opens a real host): addresses shown, offline notice, and the address
   coming back by itself.
+- `SkipForcedCheck`: the Puzzles screens' "Skip puzzles with only one safe first move" box, 4x4 and 5x5, every length.
 - `DuelCheck`: duel referee with mixed 4x4/5x5 lists (every length, puzzle validity, state encoding, missing 5x5
   file).
 - `DefaultsCheck`: My defaults: the file round trip; loading from the host's and the guest's seat (your/opponent

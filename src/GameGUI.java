@@ -1406,6 +1406,8 @@ public class GameGUI extends JFrame {
         final JButton nextButton = button("Next >", this::nextPuzzle);
         /** Display only: show the side you solve for as its own symbol, always X, or always O. */
         final JComboBox<String> lookBox = new JComboBox<>(new String[]{"Default symbol", "Always X", "Always O"});
+        /** Skip puzzles where only one first move doesn't let the computer make three in a row straight away. */
+        final JCheckBox skipForcedBox = new JCheckBox("Skip puzzles with only one safe first move");
         /** The current puzzle is shown with X and O swapped (pieces, colours and text). */
         boolean swap;
         /** Wrong moves tried in this attempt: {before move number, from, to, kind (1 slower win, 0 draw, -1 loss)}. */
@@ -1475,6 +1477,12 @@ public class GameGUI extends JFrame {
             lookRow.setAlignmentX(LEFT_ALIGNMENT);
             lookRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, lookRow.getPreferredSize().height));
             settings.add(lookRow);
+            skipForcedBox.setOpaque(false);
+            skipForcedBox.setToolTipText("<html>A first move isn't safe if the computer can then make three in a row "
+                    + "straight away.<br>With this on, puzzles where every first move but one is like that are skipped.</html>");
+            skipForcedBox.addActionListener(e -> newPuzzle());
+            skipForcedBox.setAlignmentX(LEFT_ALIGNMENT);
+            settings.add(skipForcedBox);
             JPanel maker = sectionRow("Puzzle maker", settings);
             maker.setMaximumSize(new Dimension(Integer.MAX_VALUE, maker.getPreferredSize().height));
             side.add(maker);
@@ -1561,8 +1569,17 @@ public class GameGUI extends JFrame {
                 solutionArea.setText("");
                 return;
             }
-            long k = (long) (random.nextDouble() * count);
-            load(rules.randomOrientation(rules.puzzle(n, Math.min(k, count - 1)), random), false, randomLength);
+            long p = -1;
+            for (int tries = 0; tries < (skipForcedBox.isSelected() ? 2000 : 1); tries++) {
+                long k = (long) (random.nextDouble() * count);
+                long q = rules.puzzle(n, Math.min(k, count - 1));
+                if (p < 0) p = q;                         // if none qualifies (never seen), the first one drawn
+                if (!skipForcedBox.isSelected() || rules.safeFirstMoves(q) >= 2) {
+                    p = q;
+                    break;
+                }
+            }
+            load(rules.randomOrientation(p, random), false, randomLength);
         }
 
         /** Whether to swap X and O on screen so the solver shows as the chosen symbol. */

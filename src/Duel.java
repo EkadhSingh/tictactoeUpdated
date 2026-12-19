@@ -1235,22 +1235,7 @@ public class Duel {
      * their next move. A move that wins straight away counts; so does one that draws or loses more slowly.
      */
     public static int safeFirstMoves(Rules r, long pos) {
-        int safe = 0;
-        for (long c : r.moves(pos)) {
-            if (r.lineStatus(c) != 0) {
-                safe++;
-                continue;
-            }
-            boolean losesAtOnce = false;
-            for (long gc : r.moves(c)) {
-                if (r.lineStatus(gc) != 0) {
-                    losesAtOnce = true;
-                    break;
-                }
-            }
-            if (!losesAtOnce) safe++;
-        }
-        return safe;
+        return r.safeFirstMoves(pos);
     }
 
     /** A Tailscale address: 100.64.0.0 to 100.127.255.255 (the range Tailscale gives out). */

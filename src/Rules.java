@@ -65,6 +65,30 @@ abstract class Rules {
     /** Puzzle lengths offered (wins in this many moves), shortest first. */
     abstract int[] puzzleLengths();
 
+    /**
+     * First moves for the side to move that don't lose at once: after them the opponent can't make three in a row on
+     * their next move. A move that wins straight away counts; so does one that draws or loses more slowly. Puzzles
+     * with only one such move can be skipped (Puzzles screens and duels).
+     */
+    int safeFirstMoves(long pos) {
+        int safe = 0;
+        for (long c : moves(pos)) {
+            if (lineStatus(c) != 0) {
+                safe++;
+                continue;
+            }
+            boolean losesAtOnce = false;
+            for (long gc : moves(c)) {
+                if (lineStatus(gc) != 0) {
+                    losesAtOnce = true;
+                    break;
+                }
+            }
+            if (!losesAtOnce) safe++;
+        }
+        return safe;
+    }
+
     /** How many stored puzzles of this length there are. */
     abstract long puzzleCount(int length);
 
