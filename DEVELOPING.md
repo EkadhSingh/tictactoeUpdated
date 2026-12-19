@@ -118,7 +118,9 @@ length, plus `Duel.FIVE` (100) for 5x5; use `isFive`, `lengthOf`, `sizeOf`, `ent
 
 Current settings: time and increment per player, puzzle list, points per entry, penalty per player, between-minigames
 mode and timer, how a minigame ends, attacker/defender bonus time and increment, defender engine, symbols display,
-play every minigame (`playAll`: no early finish once the match is decided; normally `Match.decided()` ends it as
+skip puzzles with only one safe first move (`noForced`: `pickPuzzle` redraws a puzzle when
+`Duel.safeFirstMoves` < 2, i.e. every first move but one lets the defender make three at once; at every length,
+4x4 and 5x5, at least 9 puzzles qualify, 30-60% are redrawn), play every minigame (`playAll`: no early finish once the match is decided; normally `Match.decided()` ends it as
 soon as the player behind can't win or draw, counting the points of each minigame they still attack).
 "How a minigame ends" is one dropdown covering two State flags, `toEnd` (played to the end) and `noLimit` (no move
 limit): its index is `(toEnd ? 2 : 0) + (noLimit ? 1 : 0)`, sent as the `endmode` intent. The older `toend` and
@@ -129,6 +131,8 @@ limit): its index is `(toEnd ? 2 : 0) + (noLimit ? 1 : 0)`, sent as the `endmode
 Duels connect directly (TCP 47474), so players on different networks use Tailscale: the start screen's "How to play
 online..." button shows the steps (`DuelScreen.ONLINE_HELP`), and the host's lobby shows its Tailscale address
 (100.64.0.0/10, `Duel.isTailscale`) as the one to type in "Join by address". UDP discovery doesn't cross Tailscale.
+The host's address line is looked up again every 2 seconds while in the lobby (`recheckAddresses`, off the Swing
+thread), so it says when the host is offline and fills itself in when they're back online or Tailscale connects.
 
 ### My defaults
 
@@ -172,6 +176,8 @@ xvfb-run -a java -cp out DefaultsCheck                     # on a Mac: java -cp 
   900,900 positions (works for `min=3` and `min=4` files).
 - `FiveCompare old.bin new.bin`: two 5x5 compact files give the same value for every position (used to check the
   `min=4` file against the old `min=3` one; about 2 minutes, needs `-Xmx2g`).
+- `AddressCheck`: the host's address line (opens a real host): addresses shown, offline notice, and the address
+  coming back by itself.
 - `DuelCheck`: duel referee with mixed 4x4/5x5 lists (every length, puzzle validity, state encoding, missing 5x5
   file).
 - `DefaultsCheck`: My defaults: the file round trip; loading from the host's and the guest's seat (your/opponent

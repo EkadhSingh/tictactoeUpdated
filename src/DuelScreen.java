@@ -138,6 +138,11 @@ public class DuelScreen extends JPanel {
     final JCheckBox engineBox = new JCheckBox("The defender can see the engine");
     final JCheckBox playAllBox = new JCheckBox("Play every minigame, even once the match is decided");
     final JCheckBox edPlayAll = new JCheckBox("Play every minigame, even once the match is decided");
+    static final String NO_FORCED_TEXT = "Skip puzzles where the attacker has only one first move that doesn't lose at once";
+    static final String NO_FORCED_TIP = "<html>A first move \"loses at once\" if the defender can then make three in a row "
+            + "straight away.<br>With this on, a puzzle is drawn again when every first move but one does that.</html>";
+    final JCheckBox noForcedBox = new JCheckBox(NO_FORCED_TEXT);
+    final JCheckBox edNoForced = new JCheckBox(NO_FORCED_TEXT);
     /** Bonus time (s at the start of each puzzle) and increment (s per move) for the attacker [0] and defender [1]. */
     final JSpinner[] bonusSpin = {new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5)),
             new JSpinner(new SpinnerNumberModel(0, 0, Duel.MAX_BONUS_SEC, 5))};
@@ -426,7 +431,7 @@ public class DuelScreen extends JPanel {
         JPanel box = new JPanel();
         box.setOpaque(false);
         box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        box.setPreferredSize(new Dimension(640, 800));
+        box.setPreferredSize(new Dimension(640, 830));
 
         add(box, heading("Advanced settings (both players must agree)"));
 
@@ -540,6 +545,12 @@ public class DuelScreen extends JPanel {
             if (!updating) intent("SET", "playall", playAllBox.isSelected() ? "1" : "0");
         });
         add(box, playAllBox);
+        noForcedBox.setOpaque(false);
+        noForcedBox.setToolTipText(NO_FORCED_TIP);
+        noForcedBox.addActionListener(e -> {
+            if (!updating) intent("SET", "noforced", noForcedBox.isSelected() ? "1" : "0");
+        });
+        add(box, noForcedBox);
 
         JPanel backRow = row();
         backRow.add(GameGUI.button("Back to the main settings", this::closeAdvanced));
@@ -1043,7 +1054,7 @@ public class DuelScreen extends JPanel {
         JPanel box = new JPanel();
         box.setOpaque(false);
         box.setLayout(new BoxLayout(box, BoxLayout.Y_AXIS));
-        box.setPreferredSize(new Dimension(640, 820));
+        box.setPreferredSize(new Dimension(640, 850));
 
         edTitle.setFont(GameGUI.BOLD_FONT);
         edTitle.setForeground(ACCENT);
@@ -1100,6 +1111,9 @@ public class DuelScreen extends JPanel {
         add(box, edEngine);
         edPlayAll.setOpaque(false);
         add(box, edPlayAll);
+        edNoForced.setOpaque(false);
+        edNoForced.setToolTipText(NO_FORCED_TIP);
+        add(box, edNoForced);
 
         edProblem.setForeground(BAD);
         add(box, edProblem);
@@ -1192,6 +1206,7 @@ public class DuelScreen extends JPanel {
         edDefInc.setValue(p.defInc);
         edEngine.setSelected(p.engine);
         edPlayAll.setSelected(p.playAll);
+        edNoForced.setSelected(p.noForced);
         edProblem.setText(" ");
         cards.show(cardPanel, "defaultEdit");
     }
@@ -1220,6 +1235,7 @@ public class DuelScreen extends JPanel {
         p.defInc = (Integer) edDefInc.getValue();
         p.engine = edEngine.isSelected();
         p.playAll = edPlayAll.isSelected();
+        p.noForced = edNoForced.isSelected();
         return p;
     }
 
@@ -1286,24 +1302,65 @@ public class DuelScreen extends JPanel {
         match = new Duel.Match(gui.four, gui.five, myName(), new Random());
         responder = new Duel.DiscoveryResponder(match.s.names[0], server.port());
         server.acceptLoop(socket -> SwingUtilities.invokeLater(() -> guestArrived(socket)));
-        List<String> addrs = Duel.localAddresses();
+        addressText = null;
+        showAddresses(Duel.localAddresses());
+        lastAddressCheck = System.currentTimeMillis();
+        publish();
+    }
+
+    /** What the address line last said, and when the addresses were last looked up. */
+    private String addressText;
+    private long lastAddressCheck;
+    private volatile boolean checkingAddresses;
+
+    /**
+     * The host's address line: the address(es) to type in "Join by address", or that there isn't one while offline.
+     * Looked up again every few seconds while hosting, so it follows going offline/online and Tailscale connecting.
+     */
+    void showAddresses(List<String> addrs) {
+        if (server == null) return;
         String port = server.port() == Duel.TCP_PORT ? "" : ":" + server.port();
         List<String> lan = new ArrayList<>(), tail = new ArrayList<>();
         for (String ad : addrs) (Duel.isTailscale(ad) ? tail : lan).add(ad + port);
         StringBuilder a = new StringBuilder();
-        if (!tail.isEmpty()) {
-            a.append("<b>Over Tailscale: the other player types ").append(String.join(" or ", tail))
-                    .append(" in \"Join by address\".</b><br>");
+        if (lan.isEmpty() && tail.isEmpty()) {
+            a.append("<b>You're offline, so there's no address for the other player yet.</b> It appears here by itself "
+                    + "as soon as you're connected again.");
+        } else {
+            if (!tail.isEmpty()) {
+                a.append("<b>Over Tailscale: the other player types ").append(String.join(" or ", tail))
+                        .append(" in \"Join by address\".</b><br>");
+            }
+            a.append("Others can find this game on your network");
+            if (!lan.isEmpty()) a.append(", or join by typing ").append(String.join(" or ", lan));
+            a.append(".");
+            if (tail.isEmpty()) {
+                a.append(" To play someone who isn't on your network, see \"How to play online\" on the start screen.");
+            }
         }
-        a.append("Others can find this game on your network");
-        if (!lan.isEmpty()) a.append(", or join by typing ").append(String.join(" or ", lan));
-        a.append(".");
-        if (tail.isEmpty()) {
-            a.append(" To play someone who isn't on your network, see \"How to play online\" on the start screen.");
+        String text = "<html><div style='width:470px'>" + a + "</div></html>";
+        if (!text.equals(addressText)) {
+            addressText = text;
+            addressLabel.setText(text);
         }
-        addressLabel.setText("<html><div style='width:470px'>" + a + "</div></html>");
-        publish();
     }
+
+    /** Every few seconds while hosting a lobby: look the addresses up again (off the screen's thread). */
+    private void recheckAddresses(long now) {
+        if (role != Role.HOST || robot || server == null || checkingAddresses || now - lastAddressCheck < 2000) return;
+        lastAddressCheck = now;
+        checkingAddresses = true;
+        Thread t = new Thread(() -> {
+            List<String> addrs = Duel.localAddresses();
+            SwingUtilities.invokeLater(() -> {
+                checkingAddresses = false;
+                if (role == Role.HOST && server != null) showAddresses(addrs);
+            });
+        }, "Puzzle Duel addresses");
+        t.setDaemon(true);
+        t.start();
+    }
+
 
     /**
      * Test mode: a full match on this device against a robot in the guest seat. Nothing goes over the network;
@@ -1619,6 +1676,7 @@ public class DuelScreen extends JPanel {
             boolean changed = !phase.equals(match.s.phase) || index != match.s.index;
             boolean timed = !Duel.LOBBY.equals(match.s.phase) && !Duel.OVER.equals(match.s.phase);
             if (changed || (timed && now - lastBroadcast >= 500)) publish();   // regular clock sync
+            if (Duel.LOBBY.equals(match.s.phase)) recheckAddresses(now);
         }
         if (st != null) updateClocks();
     }
@@ -1789,6 +1847,7 @@ public class DuelScreen extends JPanel {
         if (st.toEnd) parts.add("puzzles are played to the end");
         if (!st.defEngine) parts.add("no engine for the defender");
         if (st.playAll) parts.add("every minigame is played");
+        if (st.noForced) parts.add("no puzzles with only one safe first move");
         if (st.noLimit) parts.add("no move limit");
         if (st.atkBonus > 0 || st.atkInc > 0) parts.add("attacker bonus +" + st.atkBonus + " s, +" + st.atkInc + " s per move");
         if (st.defBonus > 0 || st.defInc > 0) parts.add("defender bonus +" + st.defBonus + " s, +" + st.defInc + " s per move");
@@ -1926,6 +1985,7 @@ public class DuelScreen extends JPanel {
         lookBox.setSelectedIndex(Math.max(0, Math.min(2, st.look)));
         engineBox.setSelected(st.defEngine);
         playAllBox.setSelected(st.playAll);
+        noForcedBox.setSelected(st.noForced);
         bonusSpin[0].setValue(st.atkBonus);
         bonusSpin[1].setValue(st.defBonus);
         bonusIncSpin[0].setValue(st.atkInc);

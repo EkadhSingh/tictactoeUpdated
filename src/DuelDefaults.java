@@ -33,6 +33,7 @@ public class DuelDefaults {
         int atkBonus, atkInc, defBonus, defInc;
         boolean engine = true;
         boolean playAll;
+        boolean noForced;
 
         Preset copy() {
             Preset p = new Preset();
@@ -44,6 +45,7 @@ public class DuelDefaults {
             p.atkBonus = atkBonus; p.atkInc = atkInc; p.defBonus = defBonus; p.defInc = defInc;
             p.engine = engine;
             p.playAll = playAll;
+            p.noForced = noForced;
             return p;
         }
 
@@ -61,6 +63,7 @@ public class DuelDefaults {
             p.atkBonus = s.atkBonus; p.atkInc = s.atkInc; p.defBonus = s.defBonus; p.defInc = s.defInc;
             p.engine = s.defEngine;
             p.playAll = s.playAll;
+            p.noForced = s.noForced;
             return p;
         }
 
@@ -88,6 +91,7 @@ public class DuelDefaults {
             m.put("definc", "" + defInc);
             m.put("engine", engine ? "1" : "0");
             m.put("playall", playAll ? "1" : "0");
+            m.put("noforced", noForced ? "1" : "0");
             return m;
         }
 
@@ -134,6 +138,7 @@ public class DuelDefaults {
             out.add("Defender bonus: +" + defBonus + " s per puzzle + " + defInc + " s per move");
             out.add("The defender can see the engine: " + (engine ? "yes" : "no"));
             out.add("Play every minigame, even once the match is decided: " + (playAll ? "yes" : "no"));
+            out.add("Skip puzzles with only one first move that doesn't lose at once: " + (noForced ? "yes" : "no"));
             return out;
         }
     }
@@ -197,6 +202,7 @@ public class DuelDefaults {
             line(sb, "defenderInc", p.defInc);
             line(sb, "defenderEngine", p.engine ? "yes" : "no");
             line(sb, "playEveryMinigame", p.playAll ? "yes" : "no");
+            line(sb, "skipOneSafeMove", p.noForced ? "yes" : "no");
         }
         return sb.toString();
     }
@@ -240,6 +246,7 @@ public class DuelDefaults {
                     case "defenderInc": cur.defInc = clamp(Integer.parseInt(v), 0, Duel.MAX_BONUS_INC); break;
                     case "defenderEngine": cur.engine = !v.equalsIgnoreCase("no"); break;
                     case "playEveryMinigame": cur.playAll = v.equalsIgnoreCase("yes"); break;
+                    case "skipOneSafeMove": cur.noForced = v.equalsIgnoreCase("yes"); break;
                     default: break;
                 }
             } catch (NumberFormatException ignored) {

@@ -61,7 +61,7 @@ import java.util.function.Consumer;
  * State to the other device after every change. The other device only sends what its player does.
  */
 public class Duel {
-    public static final String PROTOCOL = "PUZZLEDUEL7";   // bumped whenever the messages change
+    public static final String PROTOCOL = "PUZZLEDUEL8";   // bumped whenever the messages change
     public static final int TCP_PORT = 47474;
     public static final int DISCOVERY_PORT = 47475;
     /** What happens between minigames (an agreed setting). Then an n-second timer runs (0 to MAX_GAP_SEC). */
@@ -196,6 +196,8 @@ public class Duel {
         public boolean defEngine = true;
         /** Play every minigame of the list, even once the match is decided (no early finish). */
         public boolean playAll;
+        /** Redraw puzzles where the attacker has only one first move that doesn't lose at once. */
+        public boolean noForced;
         /** LOOK_DRAWN, LOOK_HOST_X or LOOK_HOST_O: which symbol each player is shown with (display only). */
         public int look = LOOK_DRAWN;
         public boolean[] agreed = new boolean[2];
@@ -282,6 +284,7 @@ public class Duel {
             m.put("di", "" + defInc);
             m.put("eng", defEngine ? "1" : "0");
             m.put("all", playAll ? "1" : "0");
+            m.put("nf", noForced ? "1" : "0");
             m.put("look", "" + look);
             m.put("worth", "" + worth);
             m.put("a0", agreed[0] ? "1" : "0");
@@ -354,6 +357,7 @@ public class Duel {
             s.defInc = num(m, "di");
             s.defEngine = !"0".equals(m.get("eng"));
             s.playAll = "1".equals(m.get("all"));
+            s.noForced = "1".equals(m.get("nf"));
             s.look = num(m, "look");
             s.worth = m.containsKey("worth") ? num(m, "worth") : 1;
             s.agreed[0] = "1".equals(m.get("a0"));
@@ -614,7 +618,7 @@ public class Duel {
             return s.baseSec[0] + "/" + s.baseSec[1] + "/" + s.incSec[0] + "/" + s.incSec[1] + "/"
                     + s.penalty[0] + "/" + s.penalty[1] + "/" + s.gapMode + "/" + s.gapSec + "/" + s.list + "/" + s.points + "/"
                     + s.toEnd + "/" + s.defEngine + "/" + s.look + "/" + s.noLimit + "/" + s.atkBonus + "/" + s.atkInc + "/"
-                    + s.defBonus + "/" + s.defInc + "/" + s.playAll;
+                    + s.defBonus + "/" + s.defInc + "/" + s.playAll + "/" + s.noForced;
         }
 
         /**
@@ -662,6 +666,7 @@ public class Duel {
             b.defInc = a.defInc;
             b.defEngine = a.defEngine;
             b.playAll = a.playAll;
+            b.noForced = a.noForced;
             b.look = a.look;
             b.message = a.message;
         }
@@ -743,6 +748,9 @@ public class Duel {
                         break;
                     case "playall":
                         s.playAll = "1".equals(value.trim());
+                        break;
+                    case "noforced":
+                        s.noForced = "1".equals(value.trim());
                         break;
                     case "look": {
                         int v = Integer.parseInt(value.trim());
@@ -859,12 +867,14 @@ public class Duel {
 
         /** Random position where the given side is to move and wins in exactly n of its own moves (not one used already). */
         long pickPuzzle(Rules r, int n, int symbol) {
-            long b = -1;
-            for (int tries = 0; tries < 50; tries++) {
+            long b = -1, fine = -1;
+            for (int tries = 0; tries < (s.noForced ? 2000 : 50); tries++) {
                 b = r.randomPuzzle(n, symbol, rnd);
+                if (s.noForced && safeFirstMoves(r, b) < 2) continue;   // redraw: only one first move that doesn't lose at once
+                if (fine < 0) fine = b;
                 if (used.add(r.name + ":" + r.number(b))) return b;
             }
-            return b;
+            return fine >= 0 ? fine : b;
         }
 
         /** Advances clocks and countdowns. Call often (the screen does it 10 times a second). */
@@ -1218,6 +1228,29 @@ public class Duel {
             if (old == null || old.host.equals("127.0.0.1")) byGame.put(key, f);
         }
         return new ArrayList<>(byGame.values());
+    }
+
+    /**
+     * First moves for the side to move that don't lose at once: after them the opponent can't make three in a row on
+     * their next move. A move that wins straight away counts; so does one that draws or loses more slowly.
+     */
+    public static int safeFirstMoves(Rules r, long pos) {
+        int safe = 0;
+        for (long c : r.moves(pos)) {
+            if (r.lineStatus(c) != 0) {
+                safe++;
+                continue;
+            }
+            boolean losesAtOnce = false;
+            for (long gc : r.moves(c)) {
+                if (r.lineStatus(gc) != 0) {
+                    losesAtOnce = true;
+                    break;
+                }
+            }
+            if (!losesAtOnce) safe++;
+        }
+        return safe;
     }
 
     /** A Tailscale address: 100.64.0.0 to 100.127.255.255 (the range Tailscale gives out). */

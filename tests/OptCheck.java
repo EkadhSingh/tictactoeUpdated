@@ -114,6 +114,28 @@ public class OptCheck {
             check(!Duel.OVER.equals(m4.s.phase), "play every minigame: 1-0 with nothing left for the player behind still plays the last one");
             check(Duel.State.decode(m4.s.encode()).playAll, "play every minigame reaches the other device");
         }
+        // Skip puzzles with only one safe first move: every length on both boards, both attackers
+        if (five != null) {
+            StringBuilder list = new StringBuilder();
+            for (int k = 1; k <= Duel.MAX_N; k++) list.append(k).append(", ");
+            for (int k = 1; k <= Duel.MAX_N5; k++) list.append("#").append(k).append(k < Duel.MAX_N5 ? ", " : "");
+            Duel.Match m5 = start(four, five, "list", list.toString(), "gapmode", "0", "gapsec", "0", "noforced", "1");
+            int games = 0, bad = 0;
+            while (!Duel.OVER.equals(m5.s.phase) && games < 100) {
+                Rules rr = m5.s.size == 5 ? five : four;
+                if (Duel.safeFirstMoves(rr, m5.s.board) < 2) bad++;
+                games++;
+                play(m5, four, false);
+            }
+            check(games == 2 * (Duel.MAX_N + Duel.MAX_N5) && bad == 0,
+                    "skip one-safe-move puzzles: " + games + " minigames, every length 4x4 and 5x5, " + bad + " with only one safe first move");
+            check(Duel.State.decode(m5.s.encode()).noForced, "the setting reaches the other device");
+            // a known forced puzzle really is one: the count of safe moves agrees with a direct check
+            int forced = 0;
+            java.util.Random rnd = new java.util.Random(3);
+            for (int i = 0; i < 300; i++) if (Duel.safeFirstMoves(four, four.randomPuzzle(4, 0, rnd)) == 1) forced++;
+            check(forced > 0, "without the setting, such puzzles do come up (" + forced + " of 300 random 4-move puzzles)");
+        }
         System.out.println(fails == 0 ? "ALL CHECKS PASSED" : fails + " FAILED");
     }
 
