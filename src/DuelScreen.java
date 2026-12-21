@@ -45,7 +45,10 @@ public class DuelScreen extends JPanel {
     private Duel.DiscoveryResponder responder;
     private Duel.Connection guestConn;
     private long lastBroadcast;
-    /** Test mode: the guest seat is taken by a robot on this device that plays the engine's best move. */
+    /**
+     * Test mode: the guest seat is taken by a robot on this device that plays a best move, picked like a person would
+     * (Humanlike; with "Computer plays like a person" off, any best move).
+     */
     private boolean robot;
     static final String ROBOT_NAME = "Robot";
     static final long ROBOT_THINK_MS = 700;           // a short pause so you can see each robot move land
@@ -282,7 +285,7 @@ public class DuelScreen extends JPanel {
         add(box, heading("Test against a robot"));
         JPanel robotRow = row();
         robotRow.add(GameGUI.button("Play against a robot", this::playRobot));
-        JLabel robotTip = new JLabel("For testing: it always plays the engine's best move.");
+        JLabel robotTip = new JLabel("For testing: it plays a best move, picked like a person would.");
         robotTip.setForeground(MUTED);
         robotRow.add(robotTip);
         add(box, robotRow);
@@ -1381,13 +1384,13 @@ public class DuelScreen extends JPanel {
         robotTurnKey = "";
         match = new Duel.Match(gui.four, gui.five, myName(), new Random());
         match.guestJoined(ROBOT_NAME);
-        match.s.message = "Test match against a robot that plays the engine's best move.";
+        match.s.message = "Test match against a robot that plays a best move, picked like a person would.";
         publish();
     }
 
     /**
      * The robot's side of the match. It agrees once you agree, presses Next only when both players must
-     * (so it never rushes you past a review), and in a puzzle plays the engine's best move after a short pause:
+     * (so it never rushes you past a review), and in a puzzle plays a best move (humanlike) after a short pause:
      * as attacker the fastest win, as defender the slowest loss.
      */
     private void robotAct(long now) {
@@ -1410,7 +1413,7 @@ public class DuelScreen extends JPanel {
                 robotTurnKey = key;
                 robotMoveAt = now + ROBOT_THINK_MS;
             } else if (now >= robotMoveAt) {
-                long next = view(s.size).bestMove(s.board, false);
+                long next = view(s.size).computerMove(s.board);   // humanlike, unless that's switched off
                 int[] mv = next < 0 ? null : view(s.size).r.moveBetween(s.board, next);
                 if (mv != null) {
                     err = match.handle(1, new String[]{"MOVE", String.valueOf(mv[0]), String.valueOf(mv[1])}, now);

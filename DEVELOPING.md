@@ -136,7 +136,7 @@ keeps their fastest win and makes a visible threat + 1 per quiet one, minus 1 if
 ties: block their two in a row, then nearest to their pieces, then random. Winning: fewest "safe" replies (after
 which we can't make three at once), ties: most fastest-winning moves left against their best defence, then random.
 Drawn: random. The "Computer plays like a person" box (Play and both Puzzles screens, one shared setting,
-`GameGUI.humanlike`, default on) switches it; off = any best move at random (the old behaviour). The Analyzer's
+`GameGUI.humanlike`, default on; the duel's test robot follows it too) switches it; off = any best move at random (the old behaviour). The Analyzer's
 "Why this move" tab shows the numbers (`AnalyzerScreen.whyText`); "Show the rules" explains them in words.
 
 ### Saving duels (for studying how people play)
