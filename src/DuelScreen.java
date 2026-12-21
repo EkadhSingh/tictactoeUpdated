@@ -72,6 +72,10 @@ public class DuelScreen extends JPanel {
 
     // ---- lobby card ----
     final JLabel playersLabel = wrapping(GameGUI.BIG_FONT, 500);
+    /** Says who saves the duel on their computer (DuelLog), so both players know. */
+    final JLabel savingLabel = wrapping(GameGUI.SMALL_FONT, 500);
+    /** Saves duels between people on this computer, if it has a duel-logs folder (else null). */
+    final DuelLog duelLog = DuelLog.create();
     final JLabel addressLabel = wrapping(GameGUI.SMALL_FONT, 500);
     final JTextField lobbyNameField = new JTextField(14);
     final JSpinner[] baseSpin = {new JSpinner(new SpinnerNumberModel(30, 1, 3600, 5)), new JSpinner(new SpinnerNumberModel(30, 1, 3600, 5))};
@@ -341,6 +345,8 @@ public class DuelScreen extends JPanel {
         box.setPreferredSize(new Dimension(600, 650));
 
         add(box, playersLabel);
+        savingLabel.setForeground(MUTED);
+        add(box, savingLabel);
         addressLabel.setForeground(MUTED);
         add(box, addressLabel);
 
@@ -1300,6 +1306,7 @@ public class DuelScreen extends JPanel {
         role = Role.HOST;
         me = 0;
         match = new Duel.Match(gui.four, gui.five, myName(), new Random());
+        match.s.saving[0] = duelLog != null;
         responder = new Duel.DiscoveryResponder(match.s.names[0], server.port());
         server.acceptLoop(socket -> SwingUtilities.invokeLater(() -> guestArrived(socket)));
         addressText = null;
@@ -1546,6 +1553,7 @@ public class DuelScreen extends JPanel {
                 c.start(line -> SwingUtilities.invokeLater(() -> hostLine(c, line)),
                         () -> SwingUtilities.invokeLater(() -> hostGone(c)));
                 c.send("HELLO\t" + Duel.PROTOCOL + "\t" + name);
+                if (duelLog != null) c.send("SAVING\t1");
                 startStatus.setText("Connected. Waiting for the host\u2026");
             }
         }.execute();
@@ -1913,6 +1921,7 @@ public class DuelScreen extends JPanel {
 
     /** Shows a state from the host (or from our own Match when hosting). */
     void show(Duel.State s) {
+        if (duelLog != null && !robot) duelLog.onState(s, gui.four, gui.five, me);
         if (frozenOver != null) {                         // still looking at the end of the match
             pendingLive = s;
             return;
@@ -1958,6 +1967,10 @@ public class DuelScreen extends JPanel {
         updating = true;
         boolean guest = st.guestConnected;
         playersLabel.setText(guest ? who(0) + " vs " + who(1) : "Waiting for someone to join\u2026");
+        List<String> savers = new ArrayList<>();
+        for (int p = 0; p < 2; p++) if (st.saving[p] && (p == 0 || guest) && !robot) savers.add(st.names[p]);
+        savingLabel.setText(savers.isEmpty() ? " " : "Duels in this lobby are saved on " + String.join(" and ", savers)
+                + (savers.size() == 1 ? "'s computer" : "'s computers") + " (moves and times, to study how people play).");
         addressLabel.setVisible(role == Role.HOST && !guest);
         String n0 = st.names[0], n1 = guest ? st.names[1] : "the other player";
         if (!lobbyNameField.isFocusOwner()) lobbyNameField.setText(st.names[me]);

@@ -61,7 +61,7 @@ import java.util.function.Consumer;
  * State to the other device after every change. The other device only sends what its player does.
  */
 public class Duel {
-    public static final String PROTOCOL = "PUZZLEDUEL8";   // bumped whenever the messages change
+    public static final String PROTOCOL = "PUZZLEDUEL9";   // bumped whenever the messages change
     public static final int TCP_PORT = 47474;
     public static final int DISCOVERY_PORT = 47475;
     /** What happens between minigames (an agreed setting). Then an n-second timer runs (0 to MAX_GAP_SEC). */
@@ -137,6 +137,8 @@ public class Duel {
         public String moves = "";
         /** What a win as attacker was worth in this minigame. */
         public int points = 1;
+        /** How long each move took (its player's clock time, ms), and that player's clock after it, dot-separated. */
+        public String times = "", clocks = "";
 
         /** The player who lost this minigame (the attacker if they failed, otherwise the defender). */
         public int loser() {
@@ -219,6 +221,11 @@ public class Duel {
         public int running = -1;
         public long countdownMs;
         public int lastFrom = -1, lastTo = -1;
+        /** Moves played in the current minigame, and how long the last one took (its player's clock time). */
+        public int moveCount;
+        public long lastMoveMs;
+        /** This player saves the duels they play on their computer (shown to both, for fairness). */
+        public boolean[] saving = new boolean[2];
         public String message = "";
         public List<Result> results = new ArrayList<>();
         /** When the match is over: 0 or 1 = that player won, 2 = draw. */
@@ -307,13 +314,17 @@ public class Duel {
             m.put("cd", "" + countdownMs);
             m.put("lf", "" + lastFrom);
             m.put("lt", "" + lastTo);
+            m.put("mc", "" + moveCount);
+            m.put("lm", "" + lastMoveMs);
+            m.put("sv", (saving[0] ? "1" : "0") + (saving[1] ? "1" : "0"));
             m.put("msg", message);
             StringBuilder res = new StringBuilder();
             for (Result r : results) {
                 if (res.length() > 0) res.append(';');
                 res.append(r.attacker).append(',').append(r.n).append(',').append(r.attackerWon ? 1 : 0).append(',')
                         .append(r.symbol).append(',').append(r.start).append(',').append(r.moves).append(',')
-                        .append(r.points).append(',').append(r.size).append(',').append(enc(r.reason));
+                        .append(r.points).append(',').append(r.size).append(',').append(enc(r.reason)).append(',')
+                        .append(r.times).append(',').append(r.clocks);
             }
             m.put("res", res.toString());
             m.put("win", "" + winner);
@@ -380,11 +391,16 @@ public class Duel {
             s.countdownMs = Long.parseLong(m.getOrDefault("cd", "0"));
             s.lastFrom = num(m, "lf");
             s.lastTo = num(m, "lt");
+            s.moveCount = Integer.parseInt(m.getOrDefault("mc", "0"));
+            s.lastMoveMs = Long.parseLong(m.getOrDefault("lm", "0"));
+            String sv = m.getOrDefault("sv", "00");
+            s.saving[0] = sv.length() > 0 && sv.charAt(0) == '1';
+            s.saving[1] = sv.length() > 1 && sv.charAt(1) == '1';
             s.message = m.getOrDefault("msg", "");
             String res = m.getOrDefault("res", "");
             if (!res.isEmpty()) {
                 for (String r : res.split(";")) {
-                    String[] f = r.split(",", 9);
+                    String[] f = r.split(",", 11);
                     Result x = new Result();
                     x.attacker = Integer.parseInt(f[0]);
                     x.n = Integer.parseInt(f[1]);
@@ -395,6 +411,8 @@ public class Duel {
                     x.points = f.length > 6 ? Integer.parseInt(f[6]) : 1;
                     x.size = f.length > 8 ? Integer.parseInt(f[7]) : 4;
                     x.reason = f.length > 8 ? dec(f[8]) : f.length > 7 ? dec(f[7]) : "";
+                    x.times = f.length > 9 ? f[9] : "";
+                    x.clocks = f.length > 10 ? f[10] : "";
                     s.results.add(x);
                 }
             }
@@ -522,6 +540,10 @@ public class Duel {
         private final Set<String> used = new HashSet<>();
         private long puzzleStart = -1;
         private final StringBuilder moveLog = new StringBuilder();
+        /** Clock time the player to move has used on this move so far. */
+        private long turnElapsed;
+        /** This minigame's move times and clocks after each move (for Result.times / clocks). */
+        private final StringBuilder timeLog = new StringBuilder(), clockLog = new StringBuilder();
         private long lastTick;
 
         public Match(Rules four, Rules five, String hostName, Random rnd) {
@@ -541,6 +563,7 @@ public class Duel {
             boolean wasPlaying = !LOBBY.equals(s.phase);
             String who = s.names[1];
             s.guestConnected = false;
+            s.saving[1] = false;
             s.names[1] = "";
             toLobby(wasPlaying ? who + " left, so the match was stopped." : who + " left.");
         }
@@ -602,6 +625,9 @@ public class Duel {
                     if (!OVER.equals(s.phase)) return "The match is still going.";
                     toLobby(s.names[player] + " wants a rematch: agree to the settings to start.");
                     s.atEnd[1 - player] = true;           // the other player stays on the end screen until they leave it
+                    return null;
+                case "SAVING":                                // this player saves their duels on their computer
+                    s.saving[player] = msg.length > 1 && "1".equals(msg[1]);
                     return null;
                 case "HERE":                                  // that player has left the end screen for the lobby
                     if (s.atEnd[player]) {
@@ -812,6 +838,11 @@ public class Duel {
             s.board = pickPuzzle(r, s.n, s.symbolOf(s.attacker));
             puzzleStart = s.board;
             moveLog.setLength(0);
+            timeLog.setLength(0);
+            clockLog.setLength(0);
+            s.moveCount = 0;
+            s.lastMoveMs = 0;
+            turnElapsed = 0;
             s.movesLeft = s.n;
             // Each player's agreed time, plus the bonus for their role in this puzzle
             int def = 1 - s.attacker;
@@ -892,6 +923,7 @@ public class Duel {
                     break;
                 case PLAY:
                     s.clockMs[s.running] -= dt;
+                    turnElapsed += dt;
                     if (s.clockMs[s.running] <= 0) {
                         s.clockMs[s.running] = 0;
                         if (s.running == s.attacker) {
@@ -923,9 +955,18 @@ public class Duel {
             s.board = next;
             s.lastFrom = from;
             s.lastTo = to;
+            s.moveCount++;
+            s.lastMoveMs = turnElapsed;
+            turnElapsed = 0;
             if (moveLog.length() > 0) moveLog.append('.');
             moveLog.append(from).append('-').append(to);
             s.clockMs[player] += (s.incSec[player] + (player == s.attacker ? s.atkInc : s.defInc)) * 1000L;
+            if (timeLog.length() > 0) {
+                timeLog.append('.');
+                clockLog.append('.');
+            }
+            timeLog.append(s.lastMoveMs);
+            clockLog.append(s.clockMs[player]);
             int attSym = s.symbolOf(s.attacker), defSym = 1 - attSym;
             int lines = r.lineStatus(next);
             boolean stuck = lines == 0 && r.moves(next).length == 0;
@@ -971,6 +1012,8 @@ public class Duel {
             r.start = puzzleStart;
             r.size = s.size;
             r.moves = moveLog.toString();
+            r.times = timeLog.toString();
+            r.clocks = clockLog.toString();
             r.n = s.n;
             r.points = s.worth;
             r.attackerWon = attackerWon;

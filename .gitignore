@@ -33,3 +33,6 @@ backup-before-gui-fix/
 solver/*.bin
 solver/solve
 solver/*.gz
+
+### Saved duels (only on the owner's computer; see src/DuelLog.java) ###
+duel-logs/

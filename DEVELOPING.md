@@ -46,6 +46,8 @@ Without the 5x5 file, the 5x5 screens explain how to build it, and duels refuse 
 | `Exports.java` | Text format for export/import (documented at the top of the file) and its parser. |
 | `Duel.java` | Puzzle duel rules: settings, `State` (sent over the network), `Match` (the referee, runs on the host), networking (TCP 47474, UDP discovery 47475). |
 | `DuelScreen.java` | Duel UI: start screen, lobby, advanced settings, My defaults (list + editor), play screen, between-puzzles screen, review sidebar, robot test mode. |
+| `Humanlike.java` | The computer's humanlike pick among its best moves (Play, Puzzles; explained in the Analyzer's "Why this move" tab). |
+| `DuelLog.java` | Saves duels between people to `duel-logs/` (only where that folder exists; it's in .gitignore). |
 | `DuelDefaults.java` | A player's saved duel settings ("My defaults"): the file on their device and the me/opponent mapping. |
 | `Game3D.java`, `Play3DScreen.java` | The 7x7 game (four in a row, 14 pieces each), played with a look-ahead search, not a table. The names are left over from removed 3D cube games. |
 | `Main.java` | Old command-line entry point (prints puzzles). |
@@ -126,6 +128,27 @@ soon as the player behind can't win or draw, counting the points of each minigam
 limit): its index is `(toEnd ? 2 : 0) + (noLimit ? 1 : 0)`, sent as the `endmode` intent. The older `toend` and
 `nolimit` intents still work (the tests use them).
 
+### Humanlike computer
+
+`Humanlike.choose(rules, pos, rnd)` only ever picks among the best moves with perfect play (fastest win, else
+draw, else slowest loss), so the result never changes. Losing: lowest score, where score = 2 per attacker reply that
+keeps their fastest win and makes a visible threat + 1 per quiet one, minus 1 if our move makes our own threat;
+ties: block their two in a row, then nearest to their pieces, then random. Winning: fewest "safe" replies (after
+which we can't make three at once), ties: most fastest-winning moves left against their best defence, then random.
+Drawn: random. The "Computer plays like a person" box (Play and both Puzzles screens, one shared setting,
+`GameGUI.humanlike`, default on) switches it; off = any best move at random (the old behaviour). The Analyzer's
+"Why this move" tab shows the numbers (`AnalyzerScreen.whyText`); "Show the rules" explains them in words.
+
+### Saving duels (for studying how people play)
+
+`DuelLog` writes `duel-logs/<date>_<host>-vs-<guest>.jsonl` when the project folder has a `duel-logs` folder (the
+system property `threeinarow.duellogs` points elsewhere). The folder is in .gitignore, so only the owner's computer
+saves. Robot matches aren't saved. Each player's client tells the host whether it saves (`SAVING` intent,
+`State.saving`), and the lobby says who does. A minigame is written when it ends, from its `Result`, which carries
+every move with its think time and clock (`Result.times` / `clocks`, `State.lastMoveMs` / `moveCount`). Lines:
+`match` (settings), `minigame`, `move` (position before, move, role, player, think time, clock, moves left, whether
+the defender saw the engine, its value and the best value), `result`, `end`.
+
 ### Playing over the internet
 
 Duels connect directly (TCP 47474), so players on different networks use Tailscale: the start screen's "How to play
@@ -179,6 +202,9 @@ xvfb-run -a java -cp out DefaultsCheck                     # on a Mac: java -cp 
 - `AddressCheck`: the host's address line (opens a real host): addresses shown, offline notice, and the address
   coming back by itself.
 - `SkipForcedCheck`: the Puzzles screens' "Skip puzzles with only one safe first move" box, 4x4 and 5x5, every length.
+- `HumanCheck`: the humanlike pick is always a best move (thousands of 4x4 and 5x5 positions), with timings and
+  printed examples of losing and winning choices.
+- `DuelLogCheck`: duel saving: a match fed through the logger; one line per move, think times, values, results.
 - `DuelCheck`: duel referee with mixed 4x4/5x5 lists (every length, puzzle validity, state encoding, missing 5x5
   file).
 - `DefaultsCheck`: My defaults: the file round trip; loading from the host's and the guest's seat (your/opponent

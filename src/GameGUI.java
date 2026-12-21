@@ -57,6 +57,24 @@ public class GameGUI extends JFrame {
     private final CardLayout cards = new CardLayout();
     private final JPanel cardPanel = new JPanel(cards);
     private final Random random = new Random();
+    /** The computer picks among its best moves like a person would (Humanlike); off = any best move, at random. */
+    boolean humanlike = true;
+    private final List<JCheckBox> humanBoxes = new ArrayList<>();
+
+    /** A "Computer plays like a person" box; every copy (Play and Puzzles screens) shows and sets the same choice. */
+    JCheckBox humanBox() {
+        JCheckBox b = new JCheckBox("Computer plays like a person", humanlike);
+        b.setOpaque(false);
+        b.setToolTipText("<html>The computer still only plays best moves (it never gives away a result),<br>"
+                + "but picks among them like a person: when losing, the one whose win is hardest to find;<br>"
+                + "when winning, the most forcing. The Analyzer's \"Why this move\" tab explains each choice.</html>");
+        b.addActionListener(e -> {
+            humanlike = b.isSelected();
+            for (JCheckBox o : humanBoxes) if (o != b) o.setSelected(humanlike);
+        });
+        humanBoxes.add(b);
+        return b;
+    }
     PlayScreen playScreen;
     PuzzleScreen puzzleScreen;
     AnalyzerScreen analyzerScreen;
@@ -336,6 +354,13 @@ public class GameGUI extends JFrame {
             List<Long> ties = new ArrayList<>();
             for (MoveEval e : evals) if (e.score() == best) ties.add(e.next);
             return randomTieBreak ? ties.get(random.nextInt(ties.size())) : ties.get(0);
+        }
+
+        /** The computer's move: a humanlike pick among the best moves, or any best move at random. */
+        long computerMove(long board) {
+            if (!humanlike) return bestMove(board, true);
+            long m = Humanlike.choose(r, board, random).move;
+            return m == -1 ? bestMove(board, true) : m;
         }
 
         /** The best line from this position (capped for drawn positions, which never end). */
@@ -1159,6 +1184,9 @@ public class GameGUI extends JFrame {
             showEval.setFont(BODY_FONT);
             showEval.addActionListener(e -> refresh());
             addRow(side, showEval);
+            JCheckBox human = humanBox();
+            human.setFont(BODY_FONT);
+            addRow(side, human);
             addRow(side, evalLabel);
             moveList.setEditable(false);
             moveList.setFont(MONO_FONT);
@@ -1280,7 +1308,7 @@ public class GameGUI extends JFrame {
             if (isOver() || !computerToMove()) return;
             computerTimer = new javax.swing.Timer(550, e -> {
                 computerTimer = null;
-                if (!isOver() && computerToMove()) playMove(bestMove(current(), true));
+                if (!isOver() && computerToMove()) playMove((int) v4.computerMove(current()));
             });
             computerTimer.setRepeats(false);
             computerTimer.start();
@@ -1483,6 +1511,9 @@ public class GameGUI extends JFrame {
             skipForcedBox.addActionListener(e -> newPuzzle());
             skipForcedBox.setAlignmentX(LEFT_ALIGNMENT);
             settings.add(skipForcedBox);
+            JCheckBox human = humanBox();
+            human.setAlignmentX(LEFT_ALIGNMENT);
+            settings.add(human);
             JPanel maker = sectionRow("Puzzle maker", settings);
             maker.setMaximumSize(new Dimension(Integer.MAX_VALUE, maker.getPreferredSize().height));
             side.add(maker);
@@ -1695,7 +1726,7 @@ public class GameGUI extends JFrame {
                 setWrapped(feedbackLabel, "Correct! " + side(1 - solverSide, swap) + " is replying\u2026", WIN);
                 replyTimer = new javax.swing.Timer(650, e -> {
                     replyTimer = null;
-                    long reply = v.bestMove(current, true);
+                    long reply = v.computerMove(current);
                     int[] mv = rules.moveBetween(current, reply);
                     current = reply;
                     line.add(current);
@@ -1844,7 +1875,7 @@ public class GameGUI extends JFrame {
                 waiting = true;
                 replyTimer = new javax.swing.Timer(650, e -> {
                     replyTimer = null;
-                    long reply = v.bestMove(current, true);
+                    long reply = v.computerMove(current);
                     boardPanel.lastMove = rules.moveBetween(current, reply);
                     current = reply;
                     line.add(current);
@@ -1923,6 +1954,9 @@ public class GameGUI extends JFrame {
         };
         final JTable movesTable = new JTable(movesModel);
         final JTextArea pvArea = new JTextArea();
+        /** "Why this move": the humanlike computer's choice here, and the numbers behind it. */
+        final JTextArea whyArea = new JTextArea();
+        Humanlike.Choice why;
         final DefaultListModel<String> lineModel = new DefaultListModel<>();
         final JList<String> lineList = new JList<>(lineModel);
         final List<Node> lineNodes = new ArrayList<>();
@@ -1968,6 +2002,7 @@ public class GameGUI extends JFrame {
             tabs.addTab("Moves", movesTab());
             tabs.addTab("Move tree", lineTab());
             tabs.addTab("Set up position", setupTab());
+            tabs.addTab("Why this move", whyTab());
             tabs.setAlignmentX(LEFT_ALIGNMENT);
             side.add(tabs);
             add(side, BorderLayout.EAST);
@@ -2075,6 +2110,100 @@ public class GameGUI extends JFrame {
             pvScroll.setPreferredSize(new Dimension(300, 95));
             panel.add(section("Best line", pvScroll), BorderLayout.SOUTH);
             return panel;
+        }
+
+        private JComponent whyTab() {
+            JPanel panel = new JPanel(new BorderLayout(0, 6));
+            panel.setBorder(new EmptyBorder(6, 6, 6, 6));
+            JLabel tip = new JLabel("<html><div style='width:280px'>The move the computer would play here when it plays "
+                    + "like a person, and why. It only ever picks among the best moves.</div></html>");
+            tip.setFont(SMALL_FONT);
+            tip.setForeground(DRAW);
+            panel.add(tip, BorderLayout.NORTH);
+            whyArea.setEditable(false);
+            whyArea.setFont(MONO_FONT);
+            whyArea.setLineWrap(false);
+            whyArea.setMargin(new Insets(4, 6, 4, 6));
+            JScrollPane scroll = new JScrollPane(whyArea);
+            scroll.setPreferredSize(new Dimension(300, 330));
+            panel.add(scroll, BorderLayout.CENTER);
+            JPanel buttons = new JPanel(new GridLayout(1, 2, 6, 0));
+            buttons.add(button("Play this move", () -> {
+                if (why != null && why.move != -1 && !editMode.isSelected() && !placeButton.isSelected()) playMove(why.move);
+            }));
+            buttons.add(button("Show the rules", this::showWhyRules));
+            panel.add(buttons, BorderLayout.SOUTH);
+            return panel;
+        }
+
+        void showWhyRules() {
+            JTextArea t = new JTextArea(WHY_RULES);
+            t.setEditable(false);
+            t.setLineWrap(true);
+            t.setWrapStyleWord(true);
+            t.setFont(BODY_FONT);
+            t.setMargin(new Insets(8, 10, 8, 10));
+            JScrollPane sc = new JScrollPane(t);
+            sc.setPreferredSize(new Dimension(560, 420));
+            JOptionPane.showMessageDialog(this, sc, "How the computer plays like a person", JOptionPane.PLAIN_MESSAGE);
+        }
+
+        /** The "Why this move" text for the current position. */
+        String whyText(long b, boolean sw) {
+            if (v.gameOverText(b, false) != null) return "The game is over.";
+            why = Humanlike.choose(rules, b, null);
+            if (why.move == -1) return "No move to explain.";
+            StringBuilder sb = new StringBuilder();
+            String mover = side(rules.turn(b), sw), other = side(1 - rules.turn(b), sw);
+            sb.append("Plays ").append(v.moveText(b, why.move, sw)).append("\n");
+            sb.append(wrap("Why: " + why.decidedBy + ".")).append("\n");
+            sb.append(why.candidates.size()).append(" of ").append(why.legalMoves).append(" moves are best");
+            if (why.situation == Humanlike.LOSING) {
+                sb.append(";\n").append(mover).append(" loses in ").append((rules.distance(why.move) + 1) / 2)
+                        .append(" whatever it does.\n\n");
+                sb.append(wrap("Score: 2 per easy-to-see winning reply for " + other + ", 1 per quiet one, minus 1 if "
+                        + mover + " makes its own threat. Lowest is played.")).append("\n\n");
+                sb.append(String.format("%-7s%5s%5s%6s%4s%4s%4s%n", "Move", "Scr", "Easy", "Quiet", "Thr", "Blk", "Nr"));
+                for (int i = 0; i < why.candidates.size(); i++) {
+                    Humanlike.Candidate c = why.candidates.get(i);
+                    sb.append(String.format("%-7s%5d%5d%6d%4s%4s%4d%n", (i == 0 ? ">" : " ") + rules.sq(c.from) + "-" + rules.sq(c.to),
+                            c.score, c.obviousReplies, c.quietReplies, c.counterThreat ? "y" : "-", c.block ? "y" : "-", c.near));
+                }
+                sb.append("\nThr = makes its own threat, Blk = blocks\nyour two in a row, Nr = steps to your\nnearest piece.\n");
+            } else if (why.situation == Humanlike.WINNING) {
+                int moves = (rules.distance(b) + 1) / 2;
+                sb.append(";\n").append(mover).append(" wins in ").append(moves).append(moves == 1 ? " move" : " moves").append(".\n\n");
+                if (why.candidates.get(0).winsAtOnce) {
+                    sb.append("It makes three in a row now.\n");
+                } else {
+                    sb.append(wrap("Safe: " + other + "'s replies that don't lose at once (fewer = more forcing). "
+                            + "Follow: winning moves left against the best defence (more = easier).")).append("\n\n");
+                    sb.append(String.format("%-8s%6s%8s%n", "Move", "Safe", "Follow"));
+                    for (int i = 0; i < why.candidates.size(); i++) {
+                        Humanlike.Candidate c = why.candidates.get(i);
+                        sb.append(String.format("%-8s%6d%8d%n", (i == 0 ? ">" : " ") + rules.sq(c.from) + "-" + rules.sq(c.to),
+                                c.safeReplies, c.followUps));
+                    }
+                }
+            } else {
+                sb.append("; it's a draw.\n").append(wrap("No humanlike rule for draws yet: any drawing move.")).append("\n");
+            }
+            if (why.tied > 1) sb.append("\n").append(wrap(why.tied + " moves tie on everything; in a game one of them is picked at random.")).append("\n");
+            return sb.toString();
+        }
+
+        /** Breaks text into lines of at most 38 characters (the sidebar's width in the monospaced font). */
+        String wrap(String text) {
+            StringBuilder out = new StringBuilder(), lineSb = new StringBuilder();
+            for (String w : text.split(" ")) {
+                if (lineSb.length() > 0 && lineSb.length() + 1 + w.length() > 38) {
+                    out.append(lineSb).append("\n");
+                    lineSb.setLength(0);
+                }
+                if (lineSb.length() > 0) lineSb.append(' ');
+                lineSb.append(w);
+            }
+            return out.append(lineSb).toString();
         }
 
         private JComponent lineTab() {
@@ -2509,6 +2638,9 @@ public class GameGUI extends JFrame {
                 pvArea.setText(v.lineText(b, v.principalVariation(b, 64), sw));
             }
             pvArea.setCaretPosition(0);
+            whyArea.setText(placeButton.isSelected() || editMode.isSelected() ? "Finish setting up the position first."
+                    : v.impossible(b) ? "This position can't come up in a game." : whyText(b, sw));
+            whyArea.setCaretPosition(0);
 
             // Current line: start -> current position -> remembered continuation
             lineNodes.clear();
@@ -2541,6 +2673,24 @@ public class GameGUI extends JFrame {
             updating = false;
         }
     }
+
+    static final String WHY_RULES = "The computer never gives away a result: it only looks at the moves that are best "
+            + "with perfect play (the fastest win, else a draw, else the slowest loss). It picks among those like a person "
+            + "would:\n\n"
+            + "WHEN IT'S LOSING (every move loses as slowly as possible):\n"
+            + "1. Make the win hardest to find. For each move, it counts your replies that keep your fastest win. A reply "
+            + "that makes a threat (two in a row with a piece ready to fill the gap) is easy to see and counts 2 points; "
+            + "a quiet one (you win because it runs out of good moves, with nothing visible) counts 1.\n"
+            + "2. Hit back: if the move makes its own threat (three in a row next move unless you stop it), 1 point off. "
+            + "You have to notice it before you go for your win.\n"
+            + "The lowest score is played. If that's a tie: a move into the gap of your two in a row, then a move that "
+            + "stays nearest your pieces, then any of the tied moves at random.\n\n"
+            + "WHEN IT'S WINNING (all its fastest wins):\n"
+            + "1. Most forcing: it counts your replies after which it can't make three in a row at once (\"safe\" "
+            + "replies). Fewer is more forcing; 0 means every reply loses straight away.\n"
+            + "2. If that's a tie: the move that keeps the most ways to finish against your best defence (the easiest win "
+            + "to carry out), then any of the tied moves at random.\n\n"
+            + "WHEN IT'S A DRAW: any drawing move, at random.";
 
     public static void main(String[] args) {
         SwingUtilities.invokeLater(GameGUI::new);
